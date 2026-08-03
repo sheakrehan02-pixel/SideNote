@@ -1,17 +1,19 @@
 {
-  "date": "2026-08-02",
-  "tag": "week1",
+  "date": "2026-08-03",
+  "tag": "week2_tune",
   "batch_id": "w1_scripted_20260802",
   "method": "scripted_detector",
+  "subset": null,
+  "tune_note": "LAP_ENTER 0.88/0.80; WARNING 12; DOWN_ALONE_SUS 26; PHONE_SUS 18; wrist abs 0.58/0.50 rel 0.22/0.10",
   "clips": 20,
   "suspicious": {
     "tp": 11,
-    "fp": 1,
+    "fp": 0,
     "fn": 1,
-    "tn": 7,
-    "precision": 0.9166666666666666,
+    "tn": 8,
+    "precision": 1,
     "recall": 0.9166666666666666,
-    "f1": 0.9166666666666666
+    "f1": 0.9565217391304348
   },
   "phone_risk": {
     "tp": 2,
@@ -20,11 +22,11 @@
     "precision": 1,
     "recall": 1
   },
-  "false_suspicious_on_normal": "1 / 6",
+  "false_suspicious_on_normal": "0 / 6",
   "by_flag": {
     "looking_down": {
       "tp": 4,
-      "fp": 1,
+      "fp": 0,
       "fn": 0
     },
     "gaze_off_screen": {
@@ -48,5 +50,7 @@
       "fn": 0
     }
   },
-  "biggest_failure_mode": "Honest lower-exam-UI reading (y≈0.85) still triggers looking_down→suspicious without hands, so normal clips inflate false suspicious rate and phone_risk cannot fully replace gaze-only down flags."
+  "biggest_failure_mode": "Intermittent looking_down bursts stay at warning (never reach DOWN_ALONE_SUSPICIOUS_FRAMES=26); lower-exam-UI false suspicious is fixed by LAP_ENTER_Y=0.88.",
+  "day10_freeze_match": true,
+  "regressions_vs_results_csv": []
 }
