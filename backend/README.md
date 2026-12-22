@@ -29,8 +29,11 @@ Open:
 | POST | `/api/sessions/{id}/calibration` | Save calibration metrics |
 | POST | `/api/sessions/{id}/events` | Log warning/suspicious event |
 | POST | `/api/sessions/{id}/submit` | Submit final report |
-| GET | `/api/sessions/{id}` | Full session + events |
-| GET | `/api/sessions` | List recent sessions |
+| GET | `/api/sessions/{id}` | Full session + events (instructor key) |
+| GET | `/api/sessions` | List recent sessions (instructor key) |
+| DELETE | `/api/sessions/{id}` | Delete a session (instructor key) |
+
+Send the key in the `X-Instructor-Key` header. Set it with `SIDENOTE_INSTRUCTOR_KEY`, or use the one the server writes to `data/instructor_key.txt`. After an exam is submitted its record cannot be changed (409).
 
 Data is stored in `data/sidenote.db` (SQLite, gitignored).
 
@@ -39,5 +42,6 @@ Data is stored in `data/sidenote.db` (SQLite, gitignored).
 Hand + iris detection without the web API:
 
 ```bash
+pip install -r requirements-desktop.txt
 python main.py
 ```

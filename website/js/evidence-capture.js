@@ -68,6 +68,7 @@
   function priorityScore(it) {
     var s = 0;
     if (it.flag === 'phone_risk') s += 10;
+    if (it.flag === 'multiple_faces') s += 5;
     if (it.flag === 'looking_down' || it.flag === 'gaze_off_screen') s += 3;
     if (it.flag === 'face_not_visible') s += 2;
     return s;

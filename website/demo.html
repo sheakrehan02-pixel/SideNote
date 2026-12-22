@@ -69,7 +69,8 @@
       <h2>Hi there — let's get set up</h2>
       <div id="libraryStatus" class="lib-status">Getting your camera ready…</div>
       <div id="apiStatus" class="lib-status">Checking connection…</div>
-      <p>This is a practice exam that uses your webcam to follow where you're looking. It works best with good lighting and a quick calibration — nothing fancy, just a few clicks.</p>
+      <p>This is a practice exam that uses your webcam to estimate where you are looking. It works best with good lighting.</p>
+      <p><strong>What is recorded:</strong> the camera picture is processed in this browser. When something is flagged, up to 8 small snapshots are kept in this tab until you close it or press Start over. If a server is connected, it stores the name you type, the calibration result and the log of flags. It never receives the snapshots.</p>
       <p>Chrome or Edge on a laptop with a built-in camera is your best bet.</p>
       <div class="setup-link">
         First time? Read the setup guide: <a href="SETUP.md" target="_blank">SETUP.md</a>
@@ -180,15 +181,15 @@
             <input type="text" id="q3" placeholder="Your answer">
           </div>
           <p style="color: var(--muted); font-size: 0.85rem; margin-top: 8px;">
-            Try looking down with hands in your lap, or off to the side — the Integrity panel shows named signals like <code>phone_risk</code>.
+            Try it: keep your head down for 12 seconds, or turn to the side for 10. Reading the bottom of the page should not set it off.
           </p>
         </div>
         <aside class="proctor-panel">
-          <h4>Integrity monitor</h4>
+          <h4>Attention log</h4>
           <div class="exam-meta">Time: <span id="examTimer">00:00</span></div>
           <div class="status-badge" id="statusBadge" style="background:#7a9e6a">OK</div>
           <div class="active-flags" id="activeFlags">
-            <p class="ok-msg" id="activeFlagsEmpty">No active signals — eyes on the exam</p>
+            <p class="ok-msg" id="activeFlagsEmpty">Nothing to note</p>
             <ul id="activeFlagsList" hidden></ul>
           </div>
           <p class="status-detail" id="statusDetail"></p>
@@ -199,11 +200,11 @@
             Show where I'm looking
           </label>
           <div class="zone-legend">
-            <p><span class="zone-flag phone"></span> <strong>phone_risk</strong> — look down + hands low</p>
-            <p><span class="zone-warn"></span> <strong>looking_down</strong> — desk / lap gaze</p>
-            <p><span class="zone-flag"></span> <strong>gaze_off_screen</strong> — side / second screen</p>
-            <p><span class="zone-warn"></span> <strong>hands_in_lap</strong> — wrists below chin</p>
-            <p><span class="zone-flag"></span> <strong>face_not_visible</strong> — left frame / covered</p>
+            <p><span class="zone-flag phone"></span> <strong>phone_risk</strong>: head down, hands low</p>
+            <p><span class="zone-warn"></span> <strong>looking_down</strong>: head and eyes down</p>
+            <p><span class="zone-flag"></span> <strong>gaze_off_screen</strong>: head and eyes to the side</p>
+            <p><span class="zone-warn"></span> <strong>hands_in_lap</strong>: note only, no points off</p>
+            <p><span class="zone-flag"></span> <strong>face_not_visible</strong>: out of view</p>
           </div>
           <div class="btn-row" style="margin-top:16px">
             <button type="button" class="btn btn-danger" id="btnFinishExam">Submit exam</button>
@@ -214,11 +215,11 @@
 
     <section class="panel" data-step-panel hidden>
       <h2>Session report</h2>
-      <p>Integrity score (demo heuristic — not a legal proctoring verdict):</p>
+      <p>This number only counts flagged moments. It cannot show that anyone cheated, so a person should look at each moment before deciding anything.</p>
       <div class="score-ring"><span id="integrityScore">100</span>/100</div>
       <div id="reportSummary"></div>
       <h3 style="margin-top:20px;font-size:1rem">Evidence snapshots</h3>
-      <p class="evidence-hint">Webcam stills from suspicious / phone_risk signals — click a thumbnail to enlarge.</p>
+      <p class="evidence-hint">Webcam stills from flagged moments. They stay in this tab unless you download the report. Click one to enlarge it.</p>
       <div id="reportEvidence" class="evidence-grid" aria-live="polite"></div>
       <h3 style="margin-top:20px;font-size:1rem">Incident log</h3>
       <ul id="reportEvents"></ul>

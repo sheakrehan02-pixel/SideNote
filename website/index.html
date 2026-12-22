@@ -22,12 +22,12 @@
     <section class="home-section">
       <h2>Why we built this</h2>
       <p>During online exams, it's hard to tell if someone is glancing at their phone, notes on their desk, or a second screen. Proctors can't watch every student closely.</p>
-      <p>Side Note uses eye tracking to gently flag when attention drifts away from the screen — no special equipment, just a regular webcam.</p>
+      <p>Side Note is a student-built prototype. It uses a regular webcam to note when someone's head and eyes leave the screen for several seconds, so a person can look at those moments.</p>
     </section>
 
     <section class="home-section">
       <h2>What it does</h2>
-      <p>Side Note follows where someone is looking — on the exam content, toward the bottom of the screen, or off to the sides — and logs brief warnings when it looks suspicious.</p>
+      <p>Side Note follows where someone is looking — on the page, down, or off to the side, and keeps a log of the longer moments.</p>
 
       <div class="features">
         <div class="feature">
@@ -36,18 +36,18 @@
         </div>
         <div class="feature">
           <h4>No extra gear</h4>
-          <p>Runs on any laptop with a built-in webcam. Nothing to install or ship to students.</p>
+          <p>Runs in Chrome or Edge on a laptop with a webcam.</p>
         </div>
         <div class="feature">
           <h4>Browser or desktop</h4>
-          <p>Try the web demo in Chrome, or run the full Python app locally for deeper testing.</p>
+          <p>Try the web demo, or run the Python app on your own computer.</p>
         </div>
       </div>
     </section>
 
     <section class="home-section">
       <h2>Try it yourself</h2>
-      <p>Walk through a short setup — camera, calibration, optional accuracy check — then take a sample biology exam and see the monitor in action.</p>
+      <p>Walk through a short setup — camera, calibration and an accuracy check, then take a sample biology exam and see the monitor in action.</p>
 
       <div class="prototype-card">
         <div class="prototype-header">
@@ -62,26 +62,19 @@
     </section>
 
     <section class="home-section">
-      <h2>For schools &amp; courses</h2>
-      <p>Side Note fits into workflows you may already use:</p>
+      <h2>What it can't do</h2>
       <ul>
-        <li><strong>LMS integration</strong> — Embed the web demo into Canvas, Moodle, or any exam page. Gaze data is captured as students work.</li>
-        <li><strong>Proctoring add-on</strong> — Layer on top of existing tools. Flags sustained glances away from the screen for review.</li>
-        <li><strong>Live classes</strong> — See when attention drops during a video lecture or remote session.</li>
+        <li><strong>It can't tell cheating from thinking.</strong> People look away to think, and some conditions change how a person moves or looks. A flag is a time to check, nothing more.</li>
+        <li><strong>It hasn't been tested on real exams.</strong> So far the rules have only been checked in simulation.</li>
+        <li><strong>It misses things.</strong> A quick glance, or eyes moving while the head stays still, isn't flagged.</li>
       </ul>
-    </section>
-
-    <section class="home-section">
-      <h2>Built to scale</h2>
-      <p><strong>No extra hardware.</strong> Every student has a laptop with a webcam.</p>
-      <p><strong>Browser-first.</strong> Share a link — no installs, no IT tickets.</p>
-      <p><strong>One class or thousands.</strong> The same setup works for a single room or a global course.</p>
+      <p>Please don't use it to grade or discipline anyone.</p>
     </section>
 
     <section class="home-section">
       <h2>How it works</h2>
-      <p><strong>Web demo:</strong> WebGazer.js runs in the browser. After a quick 9-point calibration, it maps eye movement to screen coordinates and flags off-screen glances.</p>
-      <p><strong>Desktop app:</strong> OpenCV and MediaPipe track iris position and hand placement locally for deeper analysis — run with <code style="background:var(--surface-soft);padding:2px 8px;border-radius:6px;border:1px solid var(--border)">python main.py</code>.</p>
+      <p><strong>Web demo:</strong> WebGazer.js runs in the browser. After a quick 9-point calibration, it estimates where on the screen you are looking. MediaPipe adds head direction, because webcam gaze alone is not accurate enough.</p>
+      <p><strong>Desktop app:</strong> OpenCV and MediaPipe track iris position and hands. Run it with <code style="background:var(--surface-soft);padding:2px 8px;border-radius:6px;border:1px solid var(--border)">python main.py</code>.</p>
     </section>
 
     <section class="home-section">

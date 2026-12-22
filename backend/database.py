@@ -14,6 +14,18 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = DATA_DIR / "sidenote.db"
 
 
+class SessionClosed(Exception):
+    """The exam was already submitted, so its record can no longer change."""
+
+
+def _require_open(conn: sqlite3.Connection, session_id: str) -> None:
+    row = conn.execute("SELECT status FROM sessions WHERE id = ?", (session_id,)).fetchone()
+    if row is None:
+        raise KeyError(session_id)
+    if row["status"] == "submitted":
+        raise SessionClosed(session_id)
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -96,11 +108,7 @@ def create_session(
 def add_event(session_id: str, status: str, messages: list[str]) -> dict[str, Any]:
     recorded_at = _utc_now()
     with get_connection() as conn:
-        row = conn.execute(
-            "SELECT id FROM sessions WHERE id = ?", (session_id,)
-        ).fetchone()
-        if row is None:
-            raise KeyError(session_id)
+        _require_open(conn, session_id)
         conn.execute(
             """
             INSERT INTO session_events (session_id, recorded_at, status, messages_json)
@@ -113,11 +121,7 @@ def add_event(session_id: str, status: str, messages: list[str]) -> dict[str, An
 
 def save_calibration(session_id: str, calibration: dict[str, Any]) -> None:
     with get_connection() as conn:
-        row = conn.execute(
-            "SELECT id FROM sessions WHERE id = ?", (session_id,)
-        ).fetchone()
-        if row is None:
-            raise KeyError(session_id)
+        _require_open(conn, session_id)
         conn.execute(
             "UPDATE sessions SET calibration_json = ? WHERE id = ?",
             (json.dumps(calibration), session_id),
@@ -126,11 +130,7 @@ def save_calibration(session_id: str, calibration: dict[str, Any]) -> None:
 
 def update_student_name(session_id: str, student_name: str | None) -> None:
     with get_connection() as conn:
-        row = conn.execute(
-            "SELECT id FROM sessions WHERE id = ?", (session_id,)
-        ).fetchone()
-        if row is None:
-            raise KeyError(session_id)
+        _require_open(conn, session_id)
         conn.execute(
             "UPDATE sessions SET student_name = ? WHERE id = ?",
             (student_name, session_id),
@@ -141,11 +141,7 @@ def submit_session(session_id: str, report: dict[str, Any]) -> dict[str, Any]:
     submitted_at = _utc_now()
     report_json = json.dumps(report)
     with get_connection() as conn:
-        row = conn.execute(
-            "SELECT id, status FROM sessions WHERE id = ?", (session_id,)
-        ).fetchone()
-        if row is None:
-            raise KeyError(session_id)
+        _require_open(conn, session_id)
 
         conn.execute(
             """
@@ -219,3 +215,11 @@ def list_sessions(limit: int = 50) -> list[dict[str, Any]]:
             (limit,),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def delete_session(session_id: str) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM session_events WHERE session_id = ?", (session_id,))
+        deleted = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,)).rowcount
+    if not deleted:
+        raise KeyError(session_id)

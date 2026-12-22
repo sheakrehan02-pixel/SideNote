@@ -1,5 +1,7 @@
 # Side Note — Week 1 Eval (Day 7)
 
+> **Correction, December 21, 2026. Do not quote the 91.7% on this page as accuracy.** The 20 clips were typed-in coordinates, not recordings, and most were written to sit inside or outside the detector's own zones. So the score mainly shows that the code follows its own rules. The scripts behind it ran on the frame-counting detector at commit `a9053cf` and were removed when that detector was replaced. See [`FALSE_ALARMS.md`](./FALSE_ALARMS.md).
+
 **Date:** 2026-08-02  
 **Batch:** `w1_scripted_20260802`  
 **Method:** Scripted detector clips via `node scripts/eval_week1.js` (no webcam). Live Method A session JSON should replace these rows when you record real 30–60s clips.

@@ -13,9 +13,9 @@
   var showGazeDot = true;
   var lastCalibration = null;
   var serverSessionId = null;
-  var faceMissStreak = 0;
   var studentIdentity = '';
   var environmentConfirmedAt = null;
+  var reportSaved = false;
 
   var els = {};
 
@@ -25,7 +25,8 @@
     gaze_off_screen: 'Gaze off-screen (side)',
     face_not_visible: 'Face not visible',
     hands_in_lap: 'Hands low / in lap zone',
-    phone_risk: 'Possible phone / notes in lap'
+    phone_risk: 'Head down with hands low',
+    multiple_faces: 'More than one face'
   };
 
   var ENV_CHECK_IDS = ['envLighting', 'envDistance', 'envFullscreen'];
@@ -63,6 +64,11 @@
     return FLAG_LABELS[id] || id;
   }
 
+  /** Plain words: the log says how long something lasted, not what it means. */
+  function severityLabel(severity) {
+    return { info: 'note', warning: 'short', suspicious: 'long' }[severity] || severity;
+  }
+
   function escapeHtml(str) {
     return String(str)
       .replace(/&/g, '&amp;')
@@ -85,12 +91,11 @@
     els.activeFlagsEmpty.hidden = true;
     els.activeFlagsList.hidden = false;
     els.activeFlagsList.innerHTML = flags.map(function (f) {
-      var conf = typeof f.confidence === 'number' ? Math.round(f.confidence * 100) + '%' : '—';
       return (
         '<li class="flag-row ' + escapeHtml(f.severity) + '">' +
           '<span class="flag-label">' + escapeHtml(flagInstructorLabel(f.id)) + '</span>' +
-          '<span class="flag-severity ' + escapeHtml(f.severity) + '">' + escapeHtml(f.severity) + '</span>' +
-          '<span class="flag-id">' + escapeHtml(f.id) + ' · confidence ' + conf + '</span>' +
+          '<span class="flag-severity ' + escapeHtml(f.severity) + '">' + escapeHtml(severityLabel(f.severity)) + '</span>' +
+          '<span class="flag-id">' + escapeHtml(f.id) + '</span>' +
           '<span class="flag-meta">' + escapeHtml(f.message || '') + '</span>' +
         '</li>'
       );
@@ -154,9 +159,9 @@
     var topFlag = flags[0] || null;
     var flagKey = topFlag ? (topFlag.id + ':' + topFlag.severity) : status;
 
-    els.statusBadge.textContent = topFlag
-      ? (status.toUpperCase() + ' · ' + topFlag.id)
-      : status.toUpperCase();
+    els.statusBadge.textContent = topFlag && status !== 'ok'
+      ? flagInstructorLabel(topFlag.id)
+      : 'OK';
     els.statusBadge.style.background = color;
     renderActiveFlags(flags);
 
@@ -305,7 +310,6 @@
     if (!sample || currentStep !== STEPS.indexOf('exam')) return;
 
     var faceVisible = readFaceVisible(900);
-    if (faceVisible) faceMissStreak = 0;
 
     if (showGazeDot && els.gazeDot && faceVisible) {
       els.gazeDot.style.display = 'block';
@@ -320,18 +324,12 @@
     setProctorStatus(result);
   }
 
+  /** Gaze samples stop when the face is gone, so keep the clock running here. */
   function tickExamMonitor() {
     if (currentStep !== STEPS.indexOf('exam') || !detector) return;
 
-    if (readFaceVisible(900)) {
-      faceMissStreak = 0;
-      return;
-    }
-
-    faceMissStreak += 1;
-    if (faceMissStreak > 15) {
-      setProctorStatus(detector.update(buildDetectorInput(null, false)));
-    }
+    if (readFaceVisible(900)) return;
+    setProctorStatus(detector.update(buildDetectorInput(null, false)));
   }
 
   function startCameraAndGoToCalibration() {
@@ -357,7 +355,7 @@
       })
       .catch(function (err) {
         btn.disabled = false;
-        btn.textContent = 'Allow camera & continue';
+        btn.textContent = 'Turn on camera & continue →';
         var msg = (err && err.message) ? err.message : String(err);
         alert(msg);
       });
@@ -730,7 +728,7 @@
     lastStatus = 'ok';
     lastFlagKey = 'ok';
     examStartTime = Date.now();
-    faceMissStreak = 0;
+    reportSaved = false;
     if (typeof SideNoteEvidence !== 'undefined') SideNoteEvidence.reset();
     if (els.eventLog) els.eventLog.innerHTML = '';
     setProctorStatus({ status: 'ok', messages: [], color: '#7a9e6a', flags: [] });
@@ -788,7 +786,10 @@
       if (detector && typeof SideNoteAPI !== 'undefined' && SideNoteAPI.isOnline()) {
         var report = buildFullReport();
         return SideNoteAPI.submitReport(report).then(function (saved) {
-          if (saved && saved.id) serverSessionId = saved.id;
+          if (saved && saved.id) {
+            serverSessionId = saved.id;
+            reportSaved = true;
+          }
         }).catch(function () { /* still show report */ });
       }
       return null;
@@ -806,7 +807,7 @@
     evidence = evidence || [];
     if (!evidence.length) {
       els.reportEvidence.innerHTML =
-        '<p class="evidence-empty">No snapshots captured this session. Suspicious and phone_risk events save webcam stills here.</p>';
+        '<p class="evidence-empty">No snapshots were taken.</p>';
       return;
     }
 
@@ -899,15 +900,15 @@
             : 'Not fully confirmed') +
         '</p>' +
         '<p><strong>Integrity score:</strong> ' + report.integrityScore + '/100</p>' +
-        '<p><strong>Warnings:</strong> ' + report.warningCount + ' · <strong>Flags:</strong> ' + report.suspiciousCount + '</p>' +
+        '<p><strong>Moments to review:</strong> ' + report.suspiciousCount + ' long, ' + report.warningCount + ' short</p>' +
         '<p><strong>Evidence snapshots:</strong> ' +
           (report.evidence ? report.evidence.length : 0) +
           ' / ' +
           (typeof SideNoteEvidence !== 'undefined' ? SideNoteEvidence.MAX_ITEMS : 8) +
           ' max</p>' +
-        (typeof SideNoteAPI !== 'undefined' && SideNoteAPI.isOnline()
-          ? '<p class="ok-msg" style="color:var(--ok)">Report saved — you\'re all set.</p>'
-          : '<p style="color:var(--muted)">Session saved locally — download the JSON to keep a copy.</p>');
+        (reportSaved
+          ? '<p class="ok-msg" style="color:var(--ok)">The log was saved to the server. Snapshots were not: they stay in this tab.</p>'
+          : '<p style="color:var(--danger)">Not saved to a server. Download the report now, or it is gone when this tab closes.</p>');
     }
     renderEvidence(report.evidence);
     if (els.reportEvents) {
@@ -916,12 +917,12 @@
             var top = (e.flags && e.flags[0]) || null;
             var detail = top
               ? ('<span class="log-flag-id">' + escapeHtml(top.id) + '</span> [' +
-                 escapeHtml(top.severity) + '] — ' +
+                 escapeHtml(severityLabel(top.severity)) + '] ' +
                  escapeHtml(flagInstructorLabel(top.id)))
               : escapeHtml(e.messages.join('; '));
             return '<li class="' + e.status + '">' + e.time + ' — ' + detail + '</li>';
           }).join('')
-        : '<li class="ok-msg">No incidents recorded — great job.</li>';
+        : '<li class="ok-msg">Nothing to review.</li>';
     }
   }
 
@@ -932,6 +933,7 @@
     a.href = URL.createObjectURL(blob);
     a.download = 'side-note-session-' + Date.now() + '.json';
     a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
 
   function wireEvents() {
@@ -1052,10 +1054,10 @@
     function showBackendStatus(online) {
       if (!apiEl) return;
       if (online) {
-        apiEl.textContent = 'Connected — your session will be saved automatically.';
+        apiEl.textContent = 'Server connected. Your name and the log are saved when you submit.';
         apiEl.className = 'lib-status ok';
       } else {
-        apiEl.textContent = 'Not connected yet — start the server with: python run_server.py';
+        apiEl.textContent = 'No server connected. You can still try the demo, but nothing is saved.';
         apiEl.className = 'lib-status warn';
       }
     }

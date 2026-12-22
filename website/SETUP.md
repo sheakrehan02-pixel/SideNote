@@ -82,9 +82,9 @@ The demo has 6 steps (dots at the top):
 
 ### 5. Practice exam
 - Answer sample questions normally
-- Watch the **Integrity monitor** sidebar
+- Watch the **Attention log** sidebar
 - Green gaze dot = debug (toggle off for realistic feel)
-- Brief looks away trigger **warnings**; sustained looks trigger **flags**
+- Short looks away do nothing. Several seconds with the head turned or down is logged
 
 ### 6. Report
 - Download JSON session log if needed
@@ -129,10 +129,13 @@ HTTPS is required for camera on non-localhost URLs.
 
 ---
 
-## What makes this project "production-grade" next
+## What comes next
 
-| Phase | You do | We build |
-|-------|--------|----------|
+1. Record at least 20 real sessions, with permission, and score them with `docs/EVAL_PROTOCOL.md`.
+2. Set the head-turn limits from those recordings.
+3. Check that it works equally well for people with glasses and different skin tones.
+
+-------|--------|----------|
 | **Now** | Follow setup + calibration | Browser exam + integrity flags |
 | **Next** | Collect labeled clips (on-screen vs lap vs away) | Train classifier on MediaPipe features |
 | **Later** | LMS iframe embed | Backend session storage + instructor dashboard |
@@ -161,7 +164,7 @@ See `docs/TRAINING_RESOURCES.md` for datasets (ETH-XGaze, Mendeley proctoring da
 cd website && python3 -m http.server 8000
 
 # Desktop demo (hands + gaze direction)
-pip install -r requirements.txt
+pip install -r requirements-desktop.txt
 python main.py
 ```
 

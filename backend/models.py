@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
@@ -14,9 +14,9 @@ class HealthResponse(BaseModel):
 
 
 class CreateSessionRequest(BaseModel):
-    student_name: str | None = None
-    exam_id: str = "practice-biology"
-    calibration: dict[str, Any] | None = None
+    student_name: str | None = Field(default=None, max_length=120)
+    exam_id: str = Field(default="practice-biology", max_length=80)
+    calibration: CalibrationRequest | None = None
 
 
 class IdentityRequest(BaseModel):
@@ -57,7 +57,7 @@ class CalibrationRequest(BaseModel):
 
 class EventRequest(BaseModel):
     status: str = Field(pattern="^(ok|warning|suspicious)$")
-    messages: list[str] = Field(default_factory=list)
+    messages: list[Annotated[str, Field(max_length=300)]] = Field(default_factory=list, max_length=10)
 
 
 class ViewportInfo(BaseModel):
@@ -70,8 +70,8 @@ class SubmitReportRequest(BaseModel):
     suspicious_count: int = Field(ge=0)
     warning_count: int = Field(ge=0)
     duration_seconds: int = Field(ge=0)
-    events: list[dict[str, Any]] = Field(default_factory=list)
-    calibration: dict[str, Any] | None = None
+    events: list[dict[str, Any]] = Field(default_factory=list, max_length=2000)
+    calibration: CalibrationRequest | None = None
     viewport: ViewportInfo | None = None
 
 

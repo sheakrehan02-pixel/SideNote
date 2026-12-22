@@ -1,427 +1,330 @@
 /**
- * Side Note — Browser proctoring rules (normalized screen zones).
+ * Side Note: turns webcam signals into moments worth a human look.
  *
- * update({ gaze, faceVisible, hands?, headPose?, facesCount? })
+ * update({ gaze, faceVisible, hands?, headPose?, facesCount?, now? })
  *   → { status, messages, color, flags: [{ id, severity, confidence, startedAt, message }] }
  *
- * Uses gaze (x, y) as fraction of viewport — NOT elementFromPoint, which
- * breaks when gaze coordinates are noisy. Zones have hysteresis so brief
- * noise doesn't flip warnings on/off.
+ * Three rules keep honest students from being flagged:
  *
- * Co-occurrence: looking_down + hands_in_lap → phone_risk (higher priority).
+ * 1. Time, not frames. A flag needs seconds of behavior, so a fast laptop is
+ *    not stricter than a slow one.
+ * 2. Gaze alone is never enough. Webcam gaze can be off by 180 px and still
+ *    pass calibration, which is wider than the zones at the edge of the page.
+ *    "Looking down" and "looking away" count only when the head turns too,
+ *    measured against that student's own resting position.
+ * 3. One incident is one entry. Flickering in and out does not add up.
+ *
+ * The head-turn limits below are starting values. They have not been checked
+ * on recorded sessions yet.
  */
 (function (global) {
   'use strict';
 
+  // Zones, as fractions of the window. The exit line is further in, so noise
+  // at the edge does not switch a zone on and off.
   var LAP_ENTER_Y = 0.82;
   var LAP_EXIT_Y = 0.74;
   var OFF_ENTER_X = 0.03;
   var OFF_EXIT_X = 0.06;
-  var SUSPICIOUS_FRAMES = 20;
-  var WARNING_FRAMES = 10;
-  var HISTORY_LEN = 40;
-  var CLEAN_FRAMES_TO_RESET = 8;
 
-  var STATUS_COLORS = {
-    ok: '#7a9e6a',
-    warning: '#c4956a',
-    suspicious: '#c46a6a'
-  };
+  // Head turn away from the student's own resting pose (units: face-engine.js).
+  var PITCH_DOWN = 0.06;
+  var YAW_AWAY = 0.08;
 
+  // Seconds of behavior needed before anything is said.
+  // Looking down gets the longest limit, because people look at the keyboard.
+  var DOWN_WARN_MS = 5500;
+  var DOWN_SUSPICIOUS_MS = 10000;
+  var WARN_MS = 3000;
+  var SUSPICIOUS_MS = 8000;
+  var FACE_WARN_MS = 3000;
+  var FACE_SUSPICIOUS_MS = 8000;
+  var INFO_MS = 2000;
+  var HELD_SHARE = 0.8; // share of the window the behavior must fill
+
+  var MAX_GAP_MS = 500; // one sample never stands for more than this
+  var KEEP_MS = 11000;
+  var MERGE_MS = 10000; // same signal again within this long = same incident
+
+  var BASELINE_MIN = 20;
+  var BASELINE_MAX = 300;
+  var BASELINE_EVERY = 15;
+
+  var STATUS_COLORS = { ok: '#7a9e6a', warning: '#c4956a', suspicious: '#c46a6a' };
   var SEVERITY_RANK = { ok: 0, info: 1, warning: 2, suspicious: 3 };
 
-  /** Higher = preferred “current signal” when severities tie (taxonomy order). */
+  /** Which signal is shown first when two have the same severity. */
   var FLAG_PRIORITY = {
     phone_risk: 100,
+    multiple_faces: 60,
     looking_down: 50,
     gaze_off_screen: 50,
     face_not_visible: 40,
     hands_in_lap: 30
   };
 
-  /** Taxonomy-aligned copy + base confidence by flag id / severity. */
+  /** Points taken off per incident. backend/detector.py uses the same numbers. */
+  var PENALTY = { warning: 2, suspicious: 8, phone_risk: 12 };
+
   var FLAG_COPY = {
     looking_down: {
-      warning: {
-        message: 'Glanced toward the bottom of the screen',
-        baseConfidence: 0.55
-      },
-      suspicious: {
-        message: 'Looking down for a while — phone or notes on your desk?',
-        baseConfidence: 0.8
-      }
+      info: ['Eyes near the bottom of the page', 0.3],
+      warning: ['Head tilted down for a moment', 0.5],
+      suspicious: ['Head and eyes down for several seconds', 0.7]
     },
     gaze_off_screen: {
-      warning: {
-        message: 'Glanced toward the edge of the screen',
-        baseConfidence: 0.5
-      },
-      suspicious: {
-        message: 'Gaze off to the side for a while — second screen or device?',
-        baseConfidence: 0.78
-      }
+      info: ['Eyes near the edge of the page', 0.3],
+      warning: ['Head turned to the side for a moment', 0.5],
+      suspicious: ['Head and eyes to the side for several seconds', 0.7]
     },
     face_not_visible: {
-      warning: {
-        message: 'Cannot see your face — check camera angle and lighting',
-        baseConfidence: 0.7
-      },
-      suspicious: {
-        message: 'Face has been missing for a while — check camera',
-        baseConfidence: 0.85
-      }
+      warning: ['Cannot see your face. Check the camera angle and lighting', 0.6],
+      suspicious: ['Face out of view for several seconds. Check the camera', 0.75]
     },
     hands_in_lap: {
-      info: {
-        message: 'Hands briefly left the keyboard area',
-        baseConfidence: 0.4
-      },
-      warning: {
-        message: 'Hands appear below the desk line',
-        baseConfidence: 0.6
-      }
+      info: ['Hands below the desk line', 0.3]
     },
     phone_risk: {
-      warning: {
-        message: 'Looking down with hands low — keep eyes on the exam',
-        baseConfidence: 0.75
-      },
-      suspicious: {
-        message: 'Sustained look down with hands in lap — possible phone or notes',
-        baseConfidence: 0.92
-      }
+      warning: ['Head down with hands low', 0.6],
+      suspicious: ['Head down with hands low for several seconds', 0.8]
+    },
+    multiple_faces: {
+      warning: ['More than one face in view', 0.6],
+      suspicious: ['More than one face in view for several seconds', 0.75]
     }
   };
 
-  function emptyResult() {
-    return { status: 'ok', messages: [], color: STATUS_COLORS.ok, flags: [] };
+  function median(values) {
+    var s = values.slice().sort(function (a, b) { return a - b; });
+    var m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
   }
 
-  function clamp01(n) {
-    return Math.max(0, Math.min(1, n));
-  }
-
-  function handsInLap(hands) {
-    return !!(hands && hands.inLap);
-  }
-
-  function handCount(hands) {
-    if (!hands) return 0;
-    if (typeof hands.count === 'number' && hands.count > 0) return hands.count;
-    return hands.inLap ? 1 : 0;
+  function isNumber(n) {
+    return typeof n === 'number' && isFinite(n);
   }
 
   function CheatingDetector() {
-    this.history = [];
+    this.samples = []; // { t, reasons }
     this.events = [];
-    this.cleanStreak = 0;
     this.inLapZone = false;
     this.inOffZone = false;
-    this.lastSignals = null;
-    /** @type {Object.<string, string>} flag id → ISO startedAt while reason is active */
-    this.flagStarts = {};
+    this.starts = {}; // reason → time it began
+    this.restPitch = [];
+    this.restYaw = [];
+    this.rest = null; // { pitch, yaw }, refreshed every BASELINE_EVERY samples
+    this.restCount = 0;
   }
 
-  CheatingDetector.prototype._pushHistory = function (reasons) {
-    this.history.push(reasons.slice());
-    if (this.history.length > HISTORY_LEN) this.history.shift();
-  };
-
-  CheatingDetector.prototype._countReason = function (reason, windowSize) {
-    var slice = this.history.slice(-windowSize);
-    return slice.filter(function (r) { return r.indexOf(reason) >= 0; }).length;
-  };
-
-  CheatingDetector.prototype._zoneReasons = function (x, y) {
-    var reasons = [];
-
-    if (!this.inLapZone && y > LAP_ENTER_Y) this.inLapZone = true;
-    else if (this.inLapZone && y < LAP_EXIT_Y) this.inLapZone = false;
-    if (this.inLapZone) reasons.push('looking_down');
-
-    if (!this.inOffZone && (x < OFF_ENTER_X || x > 1 - OFF_ENTER_X)) this.inOffZone = true;
-    else if (this.inOffZone && x > OFF_EXIT_X && x < 1 - OFF_EXIT_X) this.inOffZone = false;
-    if (this.inOffZone) reasons.push('gaze_off_screen');
-
-    return reasons;
-  };
-
   /**
-   * Append hand + co-occurrence reasons.
-   * looking_down + hands_in_lap → phone_risk
+   * Learn how this student sits, only from moments when the eyes are in the
+   * middle of the page. Without this, a low laptop camera looks like a head
+   * that is always tilted.
    */
-  CheatingDetector.prototype._appendHandReasons = function (reasons, hands) {
-    if (!handsInLap(hands)) return reasons;
-
-    reasons.push('hands_in_lap');
-    if (reasons.indexOf('looking_down') >= 0) {
-      reasons.push('phone_risk');
+  CheatingDetector.prototype._learnRest = function (pose, x, y) {
+    if (!pose || !isNumber(pose.pitch) || !isNumber(pose.yaw)) return;
+    if (x < 0.2 || x > 0.8 || y < 0.15 || y > 0.65) return;
+    this.restPitch.push(pose.pitch);
+    this.restYaw.push(pose.yaw);
+    if (this.restPitch.length > BASELINE_MAX) {
+      this.restPitch.shift();
+      this.restYaw.shift();
     }
-    return reasons;
+    this.restCount += 1;
+    if (this.restPitch.length >= BASELINE_MIN && (!this.rest || this.restCount % BASELINE_EVERY === 0)) {
+      this.rest = { pitch: median(this.restPitch), yaw: median(this.restYaw) };
+    }
   };
 
-  /**
-   * Normalize update() input.
-   *
-   * Preferred:
-   *   update({ gaze, faceVisible, hands?, headPose?, facesCount? })
-   *
-   * Legacy (still accepted):
-   *   update(gaze, faceVisible)
-   *
-   * hands:     { inLap: boolean, count?: number } | null
-   * headPose:  { pitch?: number, yaw?: number, roll?: number } | null
-   * facesCount: number | null
-   */
-  CheatingDetector.prototype._normalizeSignals = function (input, faceVisibleLegacy) {
-    if (input && typeof input === 'object' && !Array.isArray(input) &&
-        ('gaze' in input || 'faceVisible' in input || 'hands' in input ||
-         'headPose' in input || 'facesCount' in input)) {
-      return {
-        gaze: input.gaze != null ? input.gaze : null,
-        faceVisible: input.faceVisible !== false,
-        hands: input.hands != null ? input.hands : null,
-        headPose: input.headPose != null ? input.headPose : null,
-        facesCount: typeof input.facesCount === 'number' ? input.facesCount : null
-      };
+  /** Which way the head has turned. known is false until there is a baseline. */
+  CheatingDetector.prototype._head = function (pose) {
+    if (!pose || !isNumber(pose.pitch) || !isNumber(pose.yaw) || !this.rest) {
+      return { known: false, down: false, away: false };
     }
-
     return {
-      gaze: input != null ? input : null,
-      faceVisible: faceVisibleLegacy !== false,
-      hands: null,
-      headPose: null,
-      facesCount: null
+      known: true,
+      down: pose.pitch - this.rest.pitch > PITCH_DOWN,
+      away: Math.abs(pose.yaw - this.rest.yaw) > YAW_AWAY
     };
   };
 
-  CheatingDetector.prototype._syncFlagStarts = function (reasonIds) {
-    var now = new Date().toISOString();
-    var active = {};
-    var i;
-    for (i = 0; i < reasonIds.length; i++) active[reasonIds[i]] = true;
-
-    Object.keys(this.flagStarts).forEach(function (id) {
-      if (!active[id]) delete this.flagStarts[id];
-    }, this);
-
-    for (i = 0; i < reasonIds.length; i++) {
-      if (!this.flagStarts[reasonIds[i]]) this.flagStarts[reasonIds[i]] = now;
+  CheatingDetector.prototype._readReasons = function (input) {
+    var gaze = input.gaze;
+    if (input.faceVisible === false || !gaze || !isNumber(gaze.x) || !isNumber(gaze.y)) {
+      return ['face_not_visible'];
     }
+
+    var reasons = [];
+    var x = gaze.x / global.innerWidth;
+    var y = gaze.y / global.innerHeight;
+
+    if (!this.inLapZone && y > LAP_ENTER_Y) this.inLapZone = true;
+    else if (this.inLapZone && y < LAP_EXIT_Y) this.inLapZone = false;
+
+    if (!this.inOffZone && (x < OFF_ENTER_X || x > 1 - OFF_ENTER_X)) this.inOffZone = true;
+    else if (this.inOffZone && x > OFF_EXIT_X && x < 1 - OFF_EXIT_X) this.inOffZone = false;
+
+    var head = this._head(input.headPose);
+    this._learnRest(input.headPose, x, y);
+
+    if (this.inLapZone) reasons.push('eyes_low');
+    if (this.inOffZone) reasons.push('eyes_side');
+    if (this.inLapZone && head.down) reasons.push('looking_down');
+    if (this.inOffZone && head.away) reasons.push('gaze_off_screen');
+    if (input.hands && input.hands.inLap) {
+      reasons.push('hands_in_lap');
+      if (reasons.indexOf('looking_down') >= 0) reasons.push('phone_risk');
+    }
+    if (isNumber(input.facesCount) && input.facesCount > 1) reasons.push('multiple_faces');
+    return reasons;
   };
 
-  /**
-   * Build a taxonomy flag object. One id upgrades severity (no parallel warn/sus ids).
-   */
-  CheatingDetector.prototype._makeFlag = function (id, severity, frameCount, threshold, meta) {
-    var copy = FLAG_COPY[id] && FLAG_COPY[id][severity];
-    if (!copy) return null;
+  /** True when the reason filled most of the last windowMs. */
+  CheatingDetector.prototype._held = function (reason, windowMs, now) {
+    var from = now - windowMs;
+    var filled = 0;
+    for (var i = this.samples.length - 1; i > 0; i--) {
+      var end = this.samples[i].t;
+      if (end <= from) break;
+      if (this.samples[i].reasons.indexOf(reason) < 0) continue;
+      var begin = Math.max(this.samples[i - 1].t, end - MAX_GAP_MS, from);
+      filled += end - begin;
+    }
+    return filled >= windowMs * HELD_SHARE;
+  };
 
-    var dwell = threshold > 0 ? frameCount / threshold : 0;
-    var confidence = clamp01(copy.baseConfidence + Math.min(0.15, dwell * 0.1));
+  CheatingDetector.prototype.update = function (input) {
+    input = input || {};
+    var now = isNumber(input.now) ? input.now : Date.now();
+    var reasons = this._readReasons(input);
+    var self = this;
 
+    Object.keys(this.starts).forEach(function (id) {
+      if (reasons.indexOf(id) < 0) delete self.starts[id];
+    });
+    reasons.forEach(function (id) {
+      if (self.starts[id] == null) self.starts[id] = now;
+    });
+
+    this.samples.push({ t: now, reasons: reasons });
+    while (this.samples.length && this.samples[0].t < now - KEEP_MS) this.samples.shift();
+
+    return this._evaluate(reasons, input, now);
+  };
+
+  CheatingDetector.prototype._flag = function (id, severity, now, startReason, meta) {
+    var copy = FLAG_COPY[id][severity];
+    var began = this.starts[startReason || id];
     var flag = {
       id: id,
       severity: severity,
-      confidence: Math.round(confidence * 100) / 100,
-      startedAt: this.flagStarts[id] || new Date().toISOString(),
-      message: copy.message
+      confidence: copy[1],
+      startedAt: new Date(began == null ? now : began).toISOString(),
+      message: copy[0]
     };
     if (meta) flag.meta = meta;
     return flag;
   };
 
-  CheatingDetector.prototype.update = function (input, faceVisibleLegacy) {
-    var signals = this._normalizeSignals(input, faceVisibleLegacy);
-    this.lastSignals = signals;
-
-    var reasons = [];
-    var gaze = signals.gaze;
-    var faceVisible = signals.faceVisible;
-
-    if (!faceVisible || !gaze || typeof gaze.x !== 'number' || typeof gaze.y !== 'number') {
-      reasons.push('face_not_visible');
-      this.cleanStreak = 0;
-      this._syncFlagStarts(reasons);
-      this._pushHistory(reasons);
-      return this._evaluate(reasons, signals);
-    }
-
-    var x = gaze.x / global.innerWidth;
-    var y = gaze.y / global.innerHeight;
-
-    reasons = this._zoneReasons(x, y);
-    this._appendHandReasons(reasons, signals.hands);
-
-    if (!reasons.length) {
-      this.cleanStreak += 1;
-      if (this.cleanStreak >= CLEAN_FRAMES_TO_RESET) {
-        this.history = [];
-        this.flagStarts = {};
-      }
-    } else {
-      this.cleanStreak = 0;
-    }
-
-    this._syncFlagStarts(reasons);
-    this._pushHistory(reasons);
-    return this._evaluate(reasons, signals);
-  };
-
-  CheatingDetector.prototype._evaluate = function (reasons, signals) {
-    if (!reasons.length) {
-      return emptyResult();
-    }
-
-    signals = signals || this.lastSignals || {};
-    var hands = signals.hands;
-
-    var countDown = this._countReason('looking_down', SUSPICIOUS_FRAMES);
-    var countOff = this._countReason('gaze_off_screen', SUSPICIOUS_FRAMES);
-    var countFace = this._countReason('face_not_visible', WARNING_FRAMES);
-    var warnDown = this._countReason('looking_down', WARNING_FRAMES);
-    var warnOff = this._countReason('gaze_off_screen', WARNING_FRAMES);
-    var countFaceLong = this._countReason('face_not_visible', SUSPICIOUS_FRAMES);
-    var countHands = this._countReason('hands_in_lap', WARNING_FRAMES);
-    var countPhone = this._countReason('phone_risk', SUSPICIOUS_FRAMES);
-    var warnPhone = this._countReason('phone_risk', WARNING_FRAMES);
-    var warnHandsBrief = this._countReason('hands_in_lap', 4);
-
+  CheatingDetector.prototype._evaluate = function (reasons, input, now) {
+    var self = this;
     var flags = [];
-    var flag;
-    var phoneMeta = {
+
+    function active(id) { return reasons.indexOf(id) >= 0; }
+
+    function climb(id, warnMs, suspiciousMs, meta) {
+      if (!active(id)) return false;
+      if (self._held(id, suspiciousMs, now)) flags.push(self._flag(id, 'suspicious', now, null, meta));
+      else if (self._held(id, warnMs, now)) flags.push(self._flag(id, 'warning', now, null, meta));
+      else return false;
+      return true;
+    }
+
+    var handCount = input.hands && input.hands.count ? input.hands.count : 1;
+
+    climb('phone_risk', DOWN_WARN_MS, DOWN_SUSPICIOUS_MS, {
       contributing_flags: ['looking_down', 'hands_in_lap'],
-      hand_count: handCount(hands)
-    };
+      hand_count: handCount
+    });
+    climb('multiple_faces', WARN_MS, SUSPICIOUS_MS, { faces: input.facesCount });
+    climb('face_not_visible', FACE_WARN_MS, FACE_SUSPICIOUS_MS);
 
-    // phone_risk first (co-occurrence) — higher severity / priority than looking_down alone
-    if (countPhone >= SUSPICIOUS_FRAMES) {
-      flag = this._makeFlag('phone_risk', 'suspicious', countPhone, SUSPICIOUS_FRAMES, phoneMeta);
-      if (flag) flags.push(flag);
-    } else if (warnPhone >= WARNING_FRAMES && reasons.indexOf('phone_risk') >= 0) {
-      flag = this._makeFlag('phone_risk', 'warning', warnPhone, WARNING_FRAMES, phoneMeta);
-      if (flag) flags.push(flag);
+    if (!climb('looking_down', DOWN_WARN_MS, DOWN_SUSPICIOUS_MS) && active('eyes_low') && this._held('eyes_low', INFO_MS, now)) {
+      flags.push(this._flag('looking_down', 'info', now, 'eyes_low'));
     }
-
-    // looking_down — still emitted as contributing signal; phone_risk sorts above it
-    if (countDown >= SUSPICIOUS_FRAMES) {
-      flag = this._makeFlag('looking_down', 'suspicious', countDown, SUSPICIOUS_FRAMES);
-      if (flag) flags.push(flag);
-    } else if (warnDown >= WARNING_FRAMES && reasons.indexOf('looking_down') >= 0) {
-      flag = this._makeFlag('looking_down', 'warning', warnDown, WARNING_FRAMES);
-      if (flag) flags.push(flag);
+    if (!climb('gaze_off_screen', WARN_MS, SUSPICIOUS_MS) && active('eyes_side') && this._held('eyes_side', INFO_MS, now)) {
+      flags.push(this._flag('gaze_off_screen', 'info', now, 'eyes_side'));
     }
-
-    if (countOff >= SUSPICIOUS_FRAMES) {
-      flag = this._makeFlag('gaze_off_screen', 'suspicious', countOff, SUSPICIOUS_FRAMES);
-      if (flag) flags.push(flag);
-    } else if (warnOff >= WARNING_FRAMES && reasons.indexOf('gaze_off_screen') >= 0) {
-      flag = this._makeFlag('gaze_off_screen', 'warning', warnOff, WARNING_FRAMES);
-      if (flag) flags.push(flag);
-    }
-
-    if (reasons.indexOf('face_not_visible') >= 0) {
-      if (countFaceLong >= SUSPICIOUS_FRAMES) {
-        flag = this._makeFlag('face_not_visible', 'suspicious', countFaceLong, SUSPICIOUS_FRAMES);
-        if (flag) flags.push(flag);
-      } else if (countFace >= WARNING_FRAMES) {
-        flag = this._makeFlag('face_not_visible', 'warning', countFace, WARNING_FRAMES);
-        if (flag) flags.push(flag);
-      }
-    }
-
-    // hands alone — info briefly, warning when sustained; rarely the top signal
-    if (reasons.indexOf('hands_in_lap') >= 0 && reasons.indexOf('phone_risk') < 0) {
-      if (countHands >= WARNING_FRAMES) {
-        flag = this._makeFlag('hands_in_lap', 'warning', countHands, WARNING_FRAMES, {
-          hand_count: handCount(hands)
-        });
-        if (flag) flags.push(flag);
-      } else if (warnHandsBrief >= 4) {
-        flag = this._makeFlag('hands_in_lap', 'info', warnHandsBrief, 4, {
-          hand_count: handCount(hands)
-        });
-        if (flag) flags.push(flag);
-      }
-    } else if (reasons.indexOf('hands_in_lap') >= 0 && countHands >= WARNING_FRAMES) {
-      // Still record hands as contributing when phone_risk is active
-      flag = this._makeFlag('hands_in_lap', 'warning', countHands, WARNING_FRAMES, {
-        hand_count: handCount(hands)
-      });
-      if (flag) flags.push(flag);
-    }
-
-    if (!flags.length) {
-      return emptyResult();
+    if (active('hands_in_lap') && this._held('hands_in_lap', INFO_MS, now)) {
+      flags.push(this._flag('hands_in_lap', 'info', now, null, { hand_count: handCount }));
     }
 
     flags.sort(function (a, b) {
-      var d = (SEVERITY_RANK[b.severity] || 0) - (SEVERITY_RANK[a.severity] || 0);
-      if (d !== 0) return d;
-      d = (FLAG_PRIORITY[b.id] || 0) - (FLAG_PRIORITY[a.id] || 0);
-      if (d !== 0) return d;
-      return (b.confidence || 0) - (a.confidence || 0);
+      return (SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]) ||
+        (FLAG_PRIORITY[b.id] - FLAG_PRIORITY[a.id]);
     });
 
-    var top = flags[0];
-    // Overall status follows top flag; info alone does not raise the badge
-    var status = top.severity === 'info' ? 'ok' : top.severity;
+    var status = flags.length && flags[0].severity !== 'info' ? flags[0].severity : 'ok';
     return {
       status: status,
       messages: flags
-        .filter(function (f) { return f.severity !== 'info' || f.id === top.id; })
+        .filter(function (f) { return f.severity !== 'info'; })
         .map(function (f) { return f.message; }),
-      color: STATUS_COLORS[status] || STATUS_COLORS.ok,
+      color: STATUS_COLORS[status],
       flags: flags
     };
   };
 
   /**
-   * Log a non-ok status transition. Prefer passing flags from update().
-   * Signature: logEvent(status, messages, flags?)
+   * Record an incident. The same signal coming back within 10 seconds extends
+   * the last entry, and a stronger one upgrades it, so one glance is one entry.
    */
-  CheatingDetector.prototype.logEvent = function (status, messages, flags) {
+  CheatingDetector.prototype.logEvent = function (status, messages, flags, now) {
     if (status === 'ok') return;
+    now = isNumber(now) ? now : Date.now();
+    var list = (flags || []).filter(function (f) { return f.severity !== 'info'; });
+    var ids = list.map(function (f) { return f.id; });
     var entry = {
-      time: new Date().toISOString(),
+      time: new Date(now).toISOString(),
+      lastSeen: new Date(now).toISOString(),
       status: status,
       messages: (messages || []).slice(),
-      flags: []
+      flags: list.map(function (f) { return Object.assign({}, f); })
     };
-    if (flags && flags.length) {
-      entry.flags = flags.map(function (f) {
-        var out = {
-          id: f.id,
-          severity: f.severity,
-          confidence: f.confidence,
-          startedAt: f.startedAt,
-          message: f.message
-        };
-        if (f.meta) out.meta = f.meta;
-        return out;
-      });
+
+    var prev = this.events[this.events.length - 1];
+    var related = prev && now - Date.parse(prev.lastSeen) <= MERGE_MS &&
+      (ids.length ? prev.flags.some(function (f) { return ids.indexOf(f.id) >= 0; }) : prev.status === status);
+    if (!related) {
+      this.events.push(entry);
+      return;
     }
-    this.events.push(entry);
+    prev.lastSeen = entry.lastSeen;
+    var phoneNow = ids.indexOf('phone_risk') >= 0;
+    var phoneBefore = prev.flags.some(function (f) { return f.id === 'phone_risk'; });
+    var rankNow = SEVERITY_RANK[status];
+    var rankBefore = SEVERITY_RANK[prev.status];
+    if (rankNow > rankBefore || (rankNow === rankBefore && phoneNow && !phoneBefore)) {
+      prev.status = status;
+      prev.messages = entry.messages;
+      prev.flags = entry.flags;
+    }
   };
 
   CheatingDetector.prototype.getReport = function () {
     var score = 100;
     var suspicious = 0;
     var warnings = 0;
-
     this.events.forEach(function (e) {
-      var phoneSus = (e.flags || []).some(function (f) {
-        return f.id === 'phone_risk' && f.severity === 'suspicious';
-      });
-      if (phoneSus || e.status === 'suspicious') {
+      if (e.status === 'suspicious') {
         suspicious += 1;
-        score -= phoneSus ? 12 : 8;
+        var phone = e.flags.some(function (f) { return f.id === 'phone_risk' && f.severity === 'suspicious'; });
+        score -= phone ? PENALTY.phone_risk : PENALTY.suspicious;
       } else if (e.status === 'warning') {
         warnings += 1;
-        score -= 2;
+        score -= PENALTY.warning;
       }
     });
-
     return {
       integrityScore: Math.max(0, score),
       suspiciousCount: suspicious,

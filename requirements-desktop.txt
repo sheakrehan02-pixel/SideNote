@@ -1,0 +1,5 @@
+# Desktop app (main.py). MediaPipe 0.10.30 and later no longer include
+# mp.solutions, which main.py uses. The older releases need Python 3.12 or earlier.
+opencv-python>=4.8.1.78
+mediapipe>=0.10.8,<0.10.30
+numpy>=1.24.3

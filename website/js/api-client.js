@@ -178,8 +178,7 @@
       duration_seconds: report.durationSeconds || 0,
       events: report.events || [],
       calibration: cal,
-      viewport: report.viewport || null,
-      evidence: report.evidence || []
+      viewport: report.viewport || null
     };
     return request('/api/sessions/' + sessionId + '/submit', {
       method: 'POST',

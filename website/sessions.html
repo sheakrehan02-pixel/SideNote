@@ -10,9 +10,8 @@
     table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 0.9rem; }
     th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 500; }
-    .score-ok { color: var(--accent); }
-    .score-warn { color: var(--warning); }
-    .score-bad { color: var(--danger); }
+    #keyForm { margin-bottom: 16px; }
+    #key { font: inherit; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: inherit; min-width: 240px; }
     code { font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; }
   </style>
 </head>
@@ -23,35 +22,93 @@
       <a href="demo.html">← Demo</a>
     </header>
     <section class="panel">
-      <h2>Submitted exam sessions</h2>
-      <p>Requires the backend: <code>python run_server.py</code></p>
-      <div id="status" class="lib-status">Loading…</div>
-      <div id="tableWrap"></div>
+      <h2>Exam sessions</h2>
+      <p>These records hold students' names, so they need the instructor key. The server keeps it in <code>data/instructor_key.txt</code>.</p>
+      <form id="keyForm" class="btn-row">
+        <label class="visually-hidden" for="key">Instructor key</label>
+        <input type="password" id="key" autocomplete="off" placeholder="Instructor key" required>
+        <button type="submit" class="btn btn-primary">Show sessions</button>
+      </form>
+      <div id="status" class="lib-status" role="status">Enter the key to load sessions.</div>
+      <div id="tableWrap" style="overflow-x:auto"></div>
     </section>
   </div>
   <script>
-    fetch('/api/sessions?limit=100')
-      .then(function (r) { return r.json(); })
-      .then(function (rows) {
-        document.getElementById('status').textContent = rows.length + ' session(s) found';
-        document.getElementById('status').className = 'lib-status ok';
-        if (!rows.length) {
-          document.getElementById('tableWrap').innerHTML = '<p style="color:var(--muted)">No sessions yet. Complete a demo exam first.</p>';
-          return;
-        }
-        var html = '<table><thead><tr><th>Created</th><th>Status</th><th>Score</th><th>Flags</th><th>Session ID</th></tr></thead><tbody>';
-        rows.forEach(function (s) {
-          var score = s.integrity_score != null ? s.integrity_score : '—';
-          var cls = score >= 80 ? 'score-ok' : score >= 60 ? 'score-warn' : 'score-bad';
-          html += '<tr><td>' + (s.created_at || '') + '</td><td>' + s.status + '</td><td class="' + cls + '">' + score + '</td><td>' + (s.suspicious_count || 0) + '</td><td><code>' + s.id + '</code></td></tr>';
+    (function () {
+      var key = '';
+      var status = document.getElementById('status');
+      var wrap = document.getElementById('tableWrap');
+
+      function say(text, kind) {
+        status.textContent = text;
+        status.className = 'lib-status ' + (kind || '');
+      }
+
+      function api(path, method) {
+        return fetch('/api/sessions' + path, { method: method || 'GET', headers: { 'X-Instructor-Key': key } })
+          .then(function (r) {
+            if (r.status === 401) throw new Error('That key is not right.');
+            if (!r.ok) throw new Error('The server answered with an error (' + r.status + ').');
+            return r.json();
+          }, function () {
+            throw new Error('Could not reach the server. Start it with: python run_server.py');
+          });
+      }
+
+      function cell(row, text) {
+        var td = document.createElement('td');
+        td.textContent = text == null || text === '' ? '-' : text;
+        row.appendChild(td);
+        return td;
+      }
+
+      function load() {
+        api('?limit=100').then(function (rows) {
+          wrap.textContent = '';
+          say(rows.length + (rows.length === 1 ? ' session' : ' sessions'), 'ok');
+          if (!rows.length) return;
+          var table = document.createElement('table');
+          var head = table.createTHead().insertRow();
+          ['Started', 'Student', 'Status', 'Moments to review', 'Minutes', ''].forEach(function (t) {
+            var th = document.createElement('th');
+            th.textContent = t;
+            head.appendChild(th);
+          });
+          var body = table.createTBody();
+          rows.forEach(function (s) {
+            var row = body.insertRow();
+            cell(row, new Date(s.created_at).toLocaleString());
+            cell(row, s.student_name);
+            cell(row, s.status);
+            cell(row, s.status === 'submitted' ? s.suspicious_count + ' long, ' + s.warning_count + ' short' : '');
+            cell(row, s.duration_seconds == null ? '' : (s.duration_seconds / 60).toFixed(1));
+            var del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'btn btn-secondary';
+            del.textContent = 'Delete';
+            del.addEventListener('click', function () {
+              if (del.textContent === 'Delete') {
+                del.textContent = 'Delete for good?';
+                return;
+              }
+              api('/' + encodeURIComponent(s.id), 'DELETE').then(load).catch(function (e) { say(e.message, 'err'); });
+            });
+            cell(row, '').textContent = '';
+            row.lastChild.appendChild(del);
+          });
+          wrap.appendChild(table);
+        }).catch(function (e) {
+          wrap.textContent = '';
+          say(e.message, 'err');
         });
-        html += '</tbody></table>';
-        document.getElementById('tableWrap').innerHTML = html;
-      })
-      .catch(function () {
-        document.getElementById('status').textContent = 'Could not reach backend. Run python run_server.py from project root.';
-        document.getElementById('status').className = 'lib-status err';
+      }
+
+      document.getElementById('keyForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        key = document.getElementById('key').value.trim();
+        load();
       });
+    })();
   </script>
 </body>
 </html>

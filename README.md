@@ -1,8 +1,14 @@
-# Side Note — Eye Tracking & Proctoring
+# Side Note
 
-Real-time eye tracking and exam integrity monitoring. **Web demo** (WebGazer + FastAPI backend) and **desktop app** (MediaPipe + OpenCV).
+A student-built prototype that uses a webcam to note when someone's head and eyes leave the screen during an online exam. It keeps a log of moments for a person to look at.
 
-## Quick start (web + backend)
+**It cannot tell cheating from thinking, and it has not been tested on real exams.** Please do not use it to grade or discipline anyone.
+
+## What I learned building it
+
+The first version called every simulated honest student suspicious, more than 80 times in 10 minutes. It counted video frames instead of seconds, and its zones were narrower than the tracker's own error. The current rules use seconds, need the head to turn as well as the eyes, and flag 1 simulated honest student in 200. The method and its limits are in [docs/FALSE_ALARMS.md](docs/FALSE_ALARMS.md).
+
+## Run the web demo
 
 ```bash
 python3 -m venv .venv
@@ -13,28 +19,37 @@ python run_server.py
 
 | URL | Purpose |
 |-----|---------|
-| http://localhost:8000/demo.html | Proctoring demo |
-| http://localhost:8000/sessions.html | View saved sessions |
-| http://localhost:8000/api/health | API status |
+| http://localhost:8000/demo.html | The demo |
+| http://localhost:8000/sessions.html | Saved sessions (needs the instructor key) |
 
-See **`backend/README.md`** and **`website/SETUP.md`** for full docs.
+The server makes a key the first time it runs and keeps it in `data/instructor_key.txt`. It listens only on your own computer unless you set `SIDENOTE_HOST=0.0.0.0`.
 
-## Desktop app (hands + iris)
+## Run the desktop app
+
+It needs Python 3.12 or earlier, because newer MediaPipe releases dropped the part it uses.
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-desktop.txt
 python main.py
 ```
 
-Press `q` to quit.
+Press `q` to quit. The desktop app still counts frames and has not had the fixes above.
 
-## Features
+## Test
 
-- **Web:** 9-point calibration, gaze tracking, integrity flags, session storage
-- **Desktop:** Iris gaze, hand-in-lap detection, phone-risk heuristics
-- **Backend:** FastAPI + SQLite — sessions, events, reports
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests
+node --test tests/detector.test.js
+node scripts/simulate_false_alarms.js
+```
 
-## Training
+## Privacy
 
-See **[docs/TRAINING_RESOURCES.md](docs/TRAINING_RESOURCES.md)** for datasets and ML pipeline ideas.
+- The camera picture is processed in the browser.
+- Up to 8 small snapshots of flagged moments stay in the tab. The server never receives them.
+- The server stores the name typed in, the calibration result and the log. An instructor can delete a session.
 
+## Credits
+
+Gaze tracking is [WebGazer.js](https://webgazer.cs.brown.edu/) by the Brown WebGazer Team, licensed under GPLv3. Companies valued under $1M may use it under LGPLv3. Face and hand tracking is [MediaPipe](https://github.com/google-ai-edge/mediapipe), Apache 2.0.
