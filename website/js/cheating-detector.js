@@ -1,7 +1,7 @@
 /**
  * Side Note — Browser proctoring rules (normalized screen zones).
  *
- * update({ gaze, faceVisible, hands?, headPose?, facesCount? })
+ * update({ gaze, faceVisible, hands?, headPose?, facesCount?, objects? })
  *   → { status, messages, color, flags: [{ id, severity, confidence, startedAt, message }] }
  *
  * Uses gaze (x, y) as fraction of viewport — NOT elementFromPoint, which
@@ -34,6 +34,10 @@
   var HISTORY_LEN = 44;
   var CLEAN_FRAMES_TO_RESET = 6;
   // --- end freeze ---
+  /** Extra-device dwell — separate from frozen gaze/phone_risk windows. */
+  var OBJECT_WARNING_FRAMES = 10;
+  var OBJECT_SUSPICIOUS_FRAMES = 16;
+  var ALLOWED_ITEM_INFO_FRAMES = 8;
 
   var STATUS_COLORS = {
     ok: '#7a9e6a',
@@ -46,11 +50,13 @@
   /** Higher = preferred “current signal” when severities tie (taxonomy order). */
   var FLAG_PRIORITY = {
     phone_risk: 100,
+    electronic_device: 95,
     looking_down: 50,
     gaze_off_screen: 50,
     multiple_faces: 45,
     face_not_visible: 40,
-    hands_in_lap: 30
+    hands_in_lap: 30,
+    allowed_item: 8
   };
 
   /** Taxonomy-aligned copy + base confidence by flag id / severity. */
@@ -114,6 +120,22 @@
       suspicious: {
         message: 'Multiple people visible for a while — check who is in frame',
         baseConfidence: 0.92
+      }
+    },
+    electronic_device: {
+      warning: {
+        message: 'A phone, tablet, or extra screen is visible on camera',
+        baseConfidence: 0.74
+      },
+      suspicious: {
+        message: 'Phone, iPad, or second screen stays in view — extra device for review',
+        baseConfidence: 0.9
+      }
+    },
+    allowed_item: {
+      info: {
+        message: 'Paper, pencil, or notes visible — treated as exam materials, not a device',
+        baseConfidence: 0.55
       }
     }
   };
@@ -279,11 +301,43 @@
     return reasons;
   };
 
+  function objectKindLabel(objects) {
+    if (!objects) return 'device';
+    if (objects.primaryElectronic === 'phone') return 'phone';
+    if (objects.primaryElectronic === 'tablet') return 'tablet / iPad';
+    if (objects.primaryElectronic === 'laptop') return 'laptop';
+    if (objects.primaryElectronic === 'monitor') return 'extra screen';
+    return 'device';
+  }
+
+  function stationeryLabel(objects) {
+    if (!objects) return 'notes';
+    if (objects.primaryStationery === 'pencil') return 'pencil / pen';
+    if (objects.primaryStationery === 'paper') return 'paper / notes';
+    if (objects.primaryStationery === 'book') return 'book / notes';
+    return 'exam materials';
+  }
+
+  /**
+   * Object detector reasons.
+   * electronic_device = phone / tablet / laptop / extra screen.
+   * allowed_item = paper, pencil, book — info only, never a cheat device.
+   */
+  CheatingDetector.prototype._appendObjectReasons = function (reasons, objects) {
+    if (!objects) return reasons;
+    if (objects.hasElectronic) {
+      reasons.push('electronic_device');
+    } else if (objects.hasStationery) {
+      reasons.push('allowed_item');
+    }
+    return reasons;
+  };
+
   /**
    * Normalize update() input.
    *
    * Preferred:
-   *   update({ gaze, faceVisible, hands?, headPose?, facesCount? })
+   *   update({ gaze, faceVisible, hands?, headPose?, facesCount?, objects? })
    *
    * Legacy (still accepted):
    *   update(gaze, faceVisible)
@@ -291,17 +345,19 @@
    * hands:     { inLap: boolean, count?: number } | null
    * headPose:  { pitch?: number, yaw?: number, roll?: number } | null
    * facesCount: number | null
+   * objects:   { hasElectronic, hasStationery, primaryElectronic, primaryStationery, inHand, ... } | null
    */
   CheatingDetector.prototype._normalizeSignals = function (input, faceVisibleLegacy) {
     if (input && typeof input === 'object' && !Array.isArray(input) &&
         ('gaze' in input || 'faceVisible' in input || 'hands' in input ||
-         'headPose' in input || 'facesCount' in input)) {
+         'headPose' in input || 'facesCount' in input || 'objects' in input)) {
       return {
         gaze: input.gaze != null ? input.gaze : null,
         faceVisible: input.faceVisible !== false,
         hands: input.hands != null ? input.hands : null,
         headPose: input.headPose != null ? input.headPose : null,
-        facesCount: typeof input.facesCount === 'number' ? input.facesCount : null
+        facesCount: typeof input.facesCount === 'number' ? input.facesCount : null,
+        objects: input.objects != null ? input.objects : null
       };
     }
 
@@ -310,7 +366,8 @@
       faceVisible: faceVisibleLegacy !== false,
       hands: null,
       headPose: null,
-      facesCount: null
+      facesCount: null,
+      objects: null
     };
   };
 
@@ -354,6 +411,11 @@
     if (id === 'multiple_faces') {
       confidence = clamp01(confidence + 0.05);
     }
+    if (id === 'electronic_device') {
+      var objs = this.lastSignals && this.lastSignals.objects;
+      if (objs && objs.inHand) confidence = clamp01(confidence + 0.08);
+      if (objs && (objs.hasPhone || objs.hasTablet)) confidence = clamp01(confidence + 0.05);
+    }
 
     var flag = {
       id: id,
@@ -380,6 +442,7 @@
 
     if (!faceVisible || !gaze || typeof gaze.x !== 'number' || typeof gaze.y !== 'number') {
       reasons.push('face_not_visible');
+      this._appendObjectReasons(reasons, signals.objects);
       this.cleanStreak = 0;
       this._syncFlagStarts(reasons);
       this._pushHistory(reasons);
@@ -395,6 +458,7 @@
     reasons = this._applyHeadPoseGate(reasons, signals.headPose);
     this._appendFaceCountReasons(reasons, signals.facesCount);
     this._appendHandReasons(reasons, signals.hands);
+    this._appendObjectReasons(reasons, signals.objects);
 
     if (!reasons.length) {
       this.cleanStreak += 1;
@@ -490,6 +554,49 @@
         faces_count: signals.facesCount
       });
       if (flag) flags.push(flag);
+    }
+
+    // electronic_device — phone / tablet / extra screen (not paper or pencils)
+    var objects = signals.objects;
+    var countDevice = this._countReason('electronic_device', OBJECT_SUSPICIOUS_FRAMES);
+    var warnDevice = this._countReason('electronic_device', OBJECT_WARNING_FRAMES);
+    if (countDevice >= OBJECT_SUSPICIOUS_FRAMES) {
+      flag = this._makeFlag('electronic_device', 'suspicious', countDevice, OBJECT_SUSPICIOUS_FRAMES, {
+        kind: objects && objects.primaryElectronic,
+        in_hand: !!(objects && objects.inHand),
+        has_phone: !!(objects && objects.hasPhone),
+        has_tablet: !!(objects && objects.hasTablet)
+      });
+      if (flag) {
+        flag.message = 'A ' + objectKindLabel(objects) +
+          (objects && objects.inHand ? ' in hand' : '') +
+          ' stays in view — extra device for review';
+        flags.push(flag);
+      }
+    } else if (warnDevice >= OBJECT_WARNING_FRAMES && reasons.indexOf('electronic_device') >= 0) {
+      flag = this._makeFlag('electronic_device', 'warning', warnDevice, OBJECT_WARNING_FRAMES, {
+        kind: objects && objects.primaryElectronic,
+        in_hand: !!(objects && objects.inHand),
+        has_phone: !!(objects && objects.hasPhone),
+        has_tablet: !!(objects && objects.hasTablet)
+      });
+      if (flag) {
+        flag.message = 'A ' + objectKindLabel(objects) +
+          (objects && objects.inHand ? ' appears in your hand' : ' is visible on camera');
+        flags.push(flag);
+      }
+    }
+
+    var countAllowed = this._countReason('allowed_item', ALLOWED_ITEM_INFO_FRAMES);
+    if (reasons.indexOf('allowed_item') >= 0 && countAllowed >= ALLOWED_ITEM_INFO_FRAMES) {
+      flag = this._makeFlag('allowed_item', 'info', countAllowed, ALLOWED_ITEM_INFO_FRAMES, {
+        kind: objects && objects.primaryStationery
+      });
+      if (flag) {
+        flag.message = stationeryLabel(objects) +
+          ' visible — treated as exam materials, not a phone or tablet';
+        flags.push(flag);
+      }
     }
 
     // hands alone — info briefly, warning when sustained; rarely the top signal

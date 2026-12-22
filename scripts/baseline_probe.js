@@ -55,7 +55,8 @@ function runScenario(name, steps) {
       faceVisible: s.faceVisible !== false,
       hands: s.hands != null ? s.hands : null,
       headPose: s.headPose != null ? s.headPose : null,
-      facesCount: typeof s.facesCount === 'number' ? s.facesCount : null
+      facesCount: typeof s.facesCount === 'number' ? s.facesCount : null,
+      objects: s.objects != null ? s.objects : null
     });
     if (result.status !== last) {
       timeline.push({
@@ -138,5 +139,46 @@ for (let i = 0; i < 15; i++) {
 }
 const runHandsOnly = runScenario('probe_hands_only', runHandsOnlySteps);
 
-const results = [run1, run2, run3, runPhone, runFace, runPhoneRisk, runHandsOnly];
+function device(kind, extra) {
+  extra = extra || {};
+  return {
+    hasElectronic: true,
+    hasPhone: kind === 'phone',
+    hasTablet: kind === 'tablet',
+    hasStationery: false,
+    primaryElectronic: kind,
+    primaryStationery: null,
+    inHand: !!extra.inHand,
+    electronics: [{ kind: kind, inHand: !!extra.inHand }],
+    stationery: []
+  };
+}
+
+function paperOnly() {
+  return {
+    hasElectronic: false,
+    hasPhone: false,
+    hasTablet: false,
+    hasStationery: true,
+    primaryElectronic: null,
+    primaryStationery: 'paper',
+    inHand: false,
+    electronics: [],
+    stationery: [{ kind: 'paper' }]
+  };
+}
+
+const runPhoneVisible = runScenario('probe_phone_visible', Array.from({ length: 20 }, () => ({
+  gaze: gaze(0.5, 0.45),
+  faceVisible: true,
+  objects: device('phone', { inHand: true })
+})));
+
+const runPaperVisible = runScenario('probe_paper_not_device', Array.from({ length: 20 }, () => ({
+  gaze: gaze(0.5, 0.45),
+  faceVisible: true,
+  objects: paperOnly()
+})));
+
+const results = [run1, run2, run3, runPhone, runFace, runPhoneRisk, runHandsOnly, runPhoneVisible, runPaperVisible];
 console.log(JSON.stringify(results, null, 2));

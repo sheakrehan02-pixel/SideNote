@@ -43,6 +43,8 @@ python run_server.py
 - **Soft labels** — UI uses *Integrity signal* / *Needs review* / *Clear* (not “caught cheating”)
 - **Named flags** — `looking_down`, `gaze_off_screen`, `hands_in_lap`, `phone_risk`, `face_not_visible` with dwell + evidence
 - **`phone_risk`** — only when looking down **and** hands in lap (highest-weight signal)
+- **On-camera devices** — phones, iPads, and extra screens flag as `electronic_device`; paper and pencils are `allowed_item` (info only)
+- **Seat-angle gaze** — pose-locked compensation plus in-exam **Recenter gaze** when you rotate your chair
 - **Gates** — identity, environment checklist, hard calibration pass before exam start
 - **Resilience** — camera-loss pause, offline “session not saved” banner, tab-blur soft info (gaze paused while hidden)
 - **Instructor review** — session report, score weight explanation, evidence gallery
@@ -56,7 +58,8 @@ python run_server.py
 - **Environment-sensitive** — backlighting, head motion, small windows, and poor calibration drive false or missed flags
 - **Scripted eval ≠ live classroom** — freeze metrics are from `eval_week1.js` clips; real webcam batches will differ
 - **Known miss** — intermittent down-glances (`looking_down_02`) can stay at warning and never hit suspicious
-- **Hands / phone** — MediaPipe wrist heuristics; no phone object detector
+- **Hands / phone** — MediaPipe wrist heuristics **plus** on-camera object detection for phones / tablets / extra screens; paper and pencils are labeled as exam materials, not devices
+- **Gaze vs seat angle** — calibration pose is locked; head/face-shift compensation plus a **Recenter gaze** control when the student rotates their chair
 - **Browsers** — Chrome/Edge first; Safari less reliable for calibration; Firefox unsupported
 - **Offline** — demo can run without the API, but sessions are not persisted
 - **Threshold freeze** — do not retune zone/dwell/wrist/`phone_risk` constants without a new labeled eval batch

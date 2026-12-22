@@ -68,6 +68,7 @@
   function priorityScore(it) {
     var s = 0;
     if (it.flag === 'phone_risk') s += 10;
+    if (it.flag === 'electronic_device') s += 9;
     if (it.flag === 'looking_down' || it.flag === 'gaze_off_screen') s += 3;
     if (it.flag === 'face_not_visible') s += 2;
     return s;
@@ -137,6 +138,8 @@
     if (status === 'suspicious') return true;
     return flags.some(function (f) {
       return f.id === 'phone_risk' && (f.severity === 'warning' || f.severity === 'suspicious');
+    }) || flags.some(function (f) {
+      return f.id === 'electronic_device' && (f.severity === 'warning' || f.severity === 'suspicious');
     });
   }
 

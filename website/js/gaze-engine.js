@@ -18,6 +18,18 @@
     [0.08, 0.5], [0.5, 0.5], [0.92, 0.5],
     [0.08, 0.92], [0.5, 0.92], [0.92, 0.92]
   ];
+  var RECENTER_POINTS = [
+    [0.18, 0.5], [0.5, 0.5], [0.82, 0.5]
+  ];
+  // Seat-angle compensation: subtract the gaze jump explained by head/face
+  // moving away from the pose captured at calibration (or last recenter).
+  var K_YAW = 0.92;
+  var K_PITCH = 1.05;
+  var K_TX = 0.32;
+  var K_TY = 0.28;
+  var K_SCALE = 0.18;
+  var DRIFT_WARN = 1.35;
+  var DRIFT_HIGH = 2.55;
 
   var state = {
     active: false,
@@ -31,7 +43,9 @@
     lastFaceTime: 0,
     lastDeliverMs: 0,
     trainingPoints: 0,
-    pendingOutlier: null
+    pendingOutlier: null,
+    poseBaseline: null,
+    recentering: false
   };
 
   function hasWebGazer() {
@@ -97,6 +111,155 @@
     state.pendingOutlier = null;
   }
 
+  function clamp(n, lo, hi) {
+    return Math.max(lo, Math.min(hi, n));
+  }
+
+  function capturePose() {
+    if (typeof global.SideNoteFace === 'undefined' || !global.SideNoteFace.getFaceGeometry) {
+      return null;
+    }
+    if (typeof global.SideNoteFace.isFaceVisible === 'function' &&
+        !global.SideNoteFace.isFaceVisible(2200)) {
+      return null;
+    }
+    var g = global.SideNoteFace.getFaceGeometry();
+    if (!g || typeof g.cx !== 'number') return null;
+    return {
+      cx: g.cx,
+      cy: g.cy,
+      w: g.width,
+      h: g.height,
+      pitch: g.pitch || 0,
+      yaw: g.yaw || 0,
+      roll: g.roll || 0,
+      irisX: g.hasIris ? g.irisOffsetX : null,
+      irisY: g.hasIris ? g.irisOffsetY : null
+    };
+  }
+
+  function lockPoseBaseline() {
+    var pose = capturePose();
+    if (pose) state.poseBaseline = pose;
+    return state.poseBaseline;
+  }
+
+  function clearPoseBaseline() {
+    state.poseBaseline = null;
+  }
+
+  function poseDriftParts(cur) {
+    var base = state.poseBaseline;
+    if (!base || !cur) return null;
+    var faceW = Math.max(base.w, 0.05);
+    var faceH = Math.max(base.h, 0.05);
+    return {
+      dyaw: cur.yaw - base.yaw,
+      dpitch: cur.pitch - base.pitch,
+      droll: cur.roll - base.roll,
+      dtx: (cur.cx - base.cx) / faceW,
+      dty: (cur.cy - base.cy) / faceH,
+      dscale: (faceH / Math.max(cur.h, 0.02)) - 1,
+      dirisX: (cur.irisX != null && base.irisX != null) ? (cur.irisX - base.irisX) : null,
+      dirisY: (cur.irisY != null && base.irisY != null) ? (cur.irisY - base.irisY) : null
+    };
+  }
+
+  function getPoseDrift() {
+    var cur = capturePose();
+    var parts = poseDriftParts(cur);
+    if (!parts) {
+      return { ready: false, score: 0, level: 'unknown' };
+    }
+    var irisMove = 0;
+    if (parts.dirisX != null && parts.dirisY != null) {
+      irisMove = Math.sqrt(parts.dirisX * parts.dirisX + parts.dirisY * parts.dirisY);
+    }
+    var score =
+      Math.abs(parts.dyaw) / 0.07 +
+      Math.abs(parts.dpitch) / 0.08 +
+      Math.abs(parts.droll) / 0.16 +
+      Math.sqrt(parts.dtx * parts.dtx + parts.dty * parts.dty) * 1.15 +
+      Math.abs(parts.dscale) * 2.4;
+    var level = 'ok';
+    if (score >= DRIFT_HIGH) level = 'high';
+    else if (score >= DRIFT_WARN) level = 'warn';
+    return {
+      ready: true,
+      score: Math.round(score * 100) / 100,
+      level: level,
+      irisMove: Math.round(irisMove * 1000) / 1000,
+      dyaw: parts.dyaw,
+      dpitch: parts.dpitch,
+      droll: parts.droll
+    };
+  }
+
+  /**
+   * WebGazer maps eye appearance → screen point at the calibration pose.
+   * Rotating the chair / leaning moves the eyes in the camera, so the same
+   * on-screen look produces a different crop and the mapping jumps.
+   *
+   * Subtract the component explained by head pose + face translation. If the
+   * iris still sits near the calibration look (same gaze-in-head), apply the
+   * full correction; if the eyes actually moved, ease off so real glances
+   * still register.
+   */
+  function compensateGaze(raw) {
+    var b = boundGaze(raw);
+    if (!b || !state.poseBaseline) return b;
+
+    var cur = capturePose();
+    var parts = poseDriftParts(cur);
+    if (!parts) return b;
+
+    var irisStable = 1;
+    if (parts.dirisX != null && parts.dirisY != null) {
+      var irisMove = Math.sqrt(parts.dirisX * parts.dirisX + parts.dirisY * parts.dirisY);
+      irisStable = 1 - clamp(irisMove / 0.22, 0, 1);
+    }
+    var strength = 0.38 + 0.62 * irisStable;
+
+    var sw = global.innerWidth || 1;
+    var sh = global.innerHeight || 1;
+    var corrX = (parts.dyaw * K_YAW + parts.dtx * K_TX) * sw * strength;
+    var corrY = (parts.dpitch * K_PITCH + parts.dty * K_TY) * sh * strength;
+    var maxX = sw * 0.38;
+    var maxY = sh * 0.38;
+    corrX = clamp(corrX, -maxX, maxX);
+    corrY = clamp(corrY, -maxY, maxY);
+
+    var x = b.x - corrX;
+    var y = b.y - corrY;
+
+    if (Math.abs(parts.droll) > 0.025) {
+      var cx = sw / 2;
+      var cy = sh / 2;
+      var ang = -parts.droll * strength;
+      var cos = Math.cos(ang);
+      var sin = Math.sin(ang);
+      var rx = x - cx;
+      var ry = y - cy;
+      x = cx + rx * cos - ry * sin;
+      y = cy + rx * sin + ry * cos;
+    }
+
+    if (Math.abs(parts.dscale) > 0.04) {
+      var s = 1 - clamp(parts.dscale * K_SCALE * strength, -0.22, 0.22);
+      var cx2 = sw / 2;
+      var cy2 = sh / 2;
+      x = cx2 + (x - cx2) * s;
+      y = cy2 + (y - cy2) * s;
+    }
+
+    return boundGaze({ x: x, y: y }) || b;
+  }
+
+  function maybeCompensate(raw) {
+    if (state.calibrating || state.recentering) return boundGaze(raw);
+    return compensateGaze(raw);
+  }
+
   function median(nums) {
     if (!nums || !nums.length) return null;
     var sorted = nums.slice().sort(function (a, b) { return a - b; });
@@ -126,8 +289,8 @@
   }
 
   function deliverToListener(raw) {
-    if (!state.active || state.calibrating || !state.listener) return;
-    var b = boundGaze(raw);
+    if (!state.active || state.calibrating || state.recentering || !state.listener) return;
+    var b = maybeCompensate(raw);
     if (!b) return;
 
     state.latestGaze = b;
@@ -137,7 +300,7 @@
     if (now - state.lastDeliverMs < 16) return;
     state.lastDeliverMs = now;
 
-    var s = smoothGaze(raw);
+    var s = smoothGaze(b);
     if (s) state.listener(s);
   }
 
@@ -153,7 +316,7 @@
       var result = wg.getCurrentPrediction();
       if (result && typeof result.then === 'function') {
         return result.then(function (p) {
-          var b = boundGaze(p);
+          var b = maybeCompensate(p);
           if (b) {
             state.latestGaze = b;
             markFaceSeen();
@@ -163,7 +326,7 @@
           return null;
         });
       }
-      var b = boundGaze(result);
+      var b = maybeCompensate(result);
       if (b) {
         state.latestGaze = b;
         markFaceSeen();
@@ -181,7 +344,7 @@
       state.latestGaze = b;
       markFaceSeen();
     }
-    if (!state.calibrating && !state.validating) {
+    if (!state.calibrating && !state.validating && !state.recentering) {
       deliverToListener(data);
     }
   }
@@ -445,6 +608,7 @@
     state.latestGaze = null;
     state.trainingPoints = 0;
     state.lastFaceTime = 0;
+    state.poseBaseline = null;
     resetSmoothing();
     disableMouseCalibration();
     if (typeof wg.saveDataAcrossSessions === 'function') {
@@ -608,6 +772,7 @@
       overlayEl.innerHTML = '';
       state.calibrating = false;
       resetSmoothing();
+      lockPoseBaseline();
       return {
         pointsCompleted: completed,
         cancelled: cancelled,
@@ -863,6 +1028,134 @@
     });
   }
 
+  /**
+   * Fast 3-point recenter after the student rotates their seat.
+   * Adds training samples at the current pose (does not wipe calibration)
+   * then re-locks the pose baseline.
+   */
+  function runRecenter(overlayEl, onProgress) {
+    if (!overlayEl) return Promise.reject(new Error('Recenter overlay missing'));
+
+    state.recentering = true;
+    var completed = 0;
+    var cancelled = false;
+    var totalSamples = 0;
+    var points = RECENTER_POINTS;
+
+    overlayEl.classList.add('visible');
+    setWebGazerDebug(false);
+
+    function showPoint(index) {
+      if (cancelled || index >= points.length) return Promise.resolve();
+
+      var nx = points[index][0];
+      var ny = points[index][1];
+      var px = nx * global.innerWidth;
+      var py = ny * global.innerHeight;
+
+      overlayEl.innerHTML =
+        '<div class="cal-backdrop">' +
+          '<div class="cal-instructions">' +
+            '<h2>Recenter ' + (index + 1) + ' of ' + points.length + '</h2>' +
+            '<p><strong>Look at the circle</strong>, then <strong>click it</strong> (or press Space).</p>' +
+            '<p id="calPhase" class="cal-tip">Sit how you are now — this retunes gaze for the new seat angle.</p>' +
+            '<p id="calSamples" class="cal-tip" style="font-size:0.8rem"></p>' +
+          '</div>' +
+          '<button type="button" class="cal-target" id="calTarget" aria-label="Recenter point ' + (index + 1) + '" style="left:' + px + 'px;top:' + py + 'px;">' +
+            '<span class="cal-target-ring"></span>' +
+            '<span class="cal-target-core"></span>' +
+          '</button>' +
+          '<button type="button" class="btn btn-secondary cal-skip" id="calCancel">Skip</button>' +
+        '</div>';
+
+      var phaseEl = document.getElementById('calPhase');
+      var samplesEl = document.getElementById('calSamples');
+      var target = document.getElementById('calTarget');
+      var cancelBtn = document.getElementById('calCancel');
+
+      return new Promise(function (resolve) {
+        var done = false;
+
+        function cleanup() {
+          target.removeEventListener('click', onConfirm);
+          cancelBtn.removeEventListener('click', onCancel);
+          global.removeEventListener('keydown', onKey);
+        }
+
+        function finishPoint(samples) {
+          if (done) return;
+          done = true;
+          cleanup();
+          totalSamples += samples;
+          completed += 1;
+          if (onProgress) onProgress(completed, points.length);
+          waitMs(280).then(function () {
+            resolve(showPoint(index + 1));
+          });
+        }
+
+        function onConfirm(e) {
+          if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          if (phaseEl) phaseEl.textContent = 'Hold still…';
+          if (target) target.disabled = true;
+          waitMs(380).then(function () {
+            if (phaseEl) phaseEl.textContent = 'Recording… keep looking at the circle';
+            return recordBurst(px, py, 5);
+          }).then(function (n) {
+            if (n < 2) {
+              if (phaseEl) phaseEl.textContent = 'Could not read your eyes — face the camera and try again';
+              if (target) target.disabled = false;
+              done = false;
+              return;
+            }
+            finishPoint(n);
+          });
+        }
+
+        function onCancel() {
+          if (done) return;
+          cancelled = true;
+          done = true;
+          cleanup();
+          resolve();
+        }
+
+        function onKey(e) {
+          if (e.code === 'Space' || e.key === ' ') {
+            e.preventDefault();
+            onConfirm();
+          }
+        }
+
+        target.addEventListener('click', onConfirm);
+        cancelBtn.addEventListener('click', onCancel);
+        global.addEventListener('keydown', onKey);
+      });
+    }
+
+    return showPoint(0).then(function () {
+      overlayEl.classList.remove('visible');
+      overlayEl.innerHTML = '';
+      state.recentering = false;
+      resetSmoothing();
+      lockPoseBaseline();
+      return {
+        pointsCompleted: completed,
+        cancelled: cancelled,
+        totalSamples: totalSamples,
+        trainingPoints: state.trainingPoints
+      };
+    }).catch(function (err) {
+      overlayEl.classList.remove('visible');
+      overlayEl.innerHTML = '';
+      state.recentering = false;
+      throw err;
+    });
+  }
+
   global.SideNoteGaze = {
     waitForWebGazer: waitForWebGazer,
     configureWebGazer: configureWebGazer,
@@ -871,12 +1164,17 @@
     stop: stop,
     runCalibration: runCalibration,
     runValidation: runValidation,
+    runRecenter: runRecenter,
     warmupAfterCalibration: warmupAfterCalibration,
     readPrediction: readPrediction,
     getPassThresholdPx: getPassThresholdPx,
     boundGaze: boundGaze,
     smoothGaze: smoothGaze,
     resetSmoothing: resetSmoothing,
+    lockPoseBaseline: lockPoseBaseline,
+    clearPoseBaseline: clearPoseBaseline,
+    getPoseDrift: getPoseDrift,
+    compensateGaze: compensateGaze,
     styleWebGazerPreview: styleWebGazerPreview,
     getVideoElement: getVideoElement,
     isCameraLive: isCameraLive,

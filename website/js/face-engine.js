@@ -12,6 +12,7 @@
  *   .getHeadPose() → { pitch, yaw, roll } | null
  *   .getFacesCount() → number
  *   .getLastLandmarks() → landmarks[] | null
+ *   .getFaceGeometry() → { cx, cy, width, height, pitch, yaw, roll, irisOffsetX, irisOffsetY, hasIris } | null
  *   .isReady() → boolean
  *
  * Pitch/yaw are unitless rough estimates (~-0.5…0.5), not degrees:
@@ -34,7 +35,11 @@
     leftEyeOuter: 33,
     rightEyeOuter: 263,
     leftCheek: 234,
-    rightCheek: 454
+    rightCheek: 454,
+    leftEyeInner: 133,
+    rightEyeInner: 362,
+    leftIris: 468,
+    rightIris: 473
   };
 
   var state = {
@@ -48,6 +53,7 @@
     facesCount: 0,
     headPose: null,
     landmarks: null,
+    geometry: null,
     initPromise: null,
     busy: false
   };
@@ -142,6 +148,77 @@
     };
   }
 
+  function irisOffsets(landmarks) {
+    if (!landmarks || landmarks.length < 478) {
+      return { x: null, y: null, hasIris: false };
+    }
+
+    function one(centerIdx, innerIdx, outerIdx) {
+      var c = landmarks[centerIdx];
+      var inner = landmarks[innerIdx];
+      var outer = landmarks[outerIdx];
+      if (!c || !inner || !outer) return null;
+      var w = Math.abs(outer.x - inner.x) || 0.02;
+      var h = Math.abs(outer.y - inner.y) || w * 0.45;
+      var midX = (inner.x + outer.x) / 2;
+      var midY = (inner.y + outer.y) / 2;
+      return {
+        x: (c.x - midX) / w,
+        y: (c.y - midY) / Math.max(h, w * 0.35)
+      };
+    }
+
+    var L = one(IDX.leftIris, IDX.leftEyeInner, IDX.leftEyeOuter);
+    var R = one(IDX.rightIris, IDX.rightEyeInner, IDX.rightEyeOuter);
+    if (!L && !R) return { x: null, y: null, hasIris: false };
+    if (!L) return { x: R.x, y: R.y, hasIris: true };
+    if (!R) return { x: L.x, y: L.y, hasIris: true };
+    return {
+      x: (L.x + R.x) / 2,
+      y: (L.y + R.y) / 2,
+      hasIris: true
+    };
+  }
+
+  function computeGeometry(landmarks, pose) {
+    if (!landmarks || !pose) return null;
+    var pts = [
+      landmarks[IDX.forehead],
+      landmarks[IDX.chin],
+      landmarks[IDX.leftCheek],
+      landmarks[IDX.rightCheek],
+      landmarks[IDX.leftEyeOuter],
+      landmarks[IDX.rightEyeOuter]
+    ];
+    var minX = 1;
+    var minY = 1;
+    var maxX = 0;
+    var maxY = 0;
+    var i;
+    for (i = 0; i < pts.length; i++) {
+      if (!pts[i]) continue;
+      if (pts[i].x < minX) minX = pts[i].x;
+      if (pts[i].y < minY) minY = pts[i].y;
+      if (pts[i].x > maxX) maxX = pts[i].x;
+      if (pts[i].y > maxY) maxY = pts[i].y;
+    }
+    var width = Math.max(0.04, maxX - minX);
+    var height = Math.max(0.05, maxY - minY);
+    var iris = irisOffsets(landmarks);
+    return {
+      cx: (minX + maxX) / 2,
+      cy: (minY + maxY) / 2,
+      width: width,
+      height: height,
+      pitch: pose.pitch,
+      yaw: pose.yaw,
+      roll: pose.roll,
+      irisOffsetX: iris.hasIris ? iris.x : null,
+      irisOffsetY: iris.hasIris ? iris.y : null,
+      hasIris: iris.hasIris
+    };
+  }
+
   function onResults(results) {
     var faces = results && results.multiFaceLandmarks ? results.multiFaceLandmarks : [];
     state.facesCount = faces.length;
@@ -150,9 +227,11 @@
       state.lastFaceTime = Date.now();
       state.landmarks = faces[0];
       state.headPose = estimateHeadPose(faces[0]);
+      state.geometry = computeGeometry(faces[0], state.headPose);
     } else {
       state.landmarks = null;
       state.headPose = null;
+      state.geometry = null;
     }
   }
 
@@ -197,7 +276,7 @@
 
         faceMesh.setOptions({
           maxNumFaces: 2,
-          refineLandmarks: false, // lighter; presence/pose don't need iris detail
+          refineLandmarks: true, // iris centers — seat-angle gaze compensation
           minDetectionConfidence: 0.4,
           minTrackingConfidence: 0.4
         });
@@ -297,6 +376,21 @@
     return state.landmarks;
   }
 
+  function getFaceGeometry() {
+    return state.geometry ? {
+      cx: state.geometry.cx,
+      cy: state.geometry.cy,
+      width: state.geometry.width,
+      height: state.geometry.height,
+      pitch: state.geometry.pitch,
+      yaw: state.geometry.yaw,
+      roll: state.geometry.roll,
+      irisOffsetX: state.geometry.irisOffsetX,
+      irisOffsetY: state.geometry.irisOffsetY,
+      hasIris: state.geometry.hasIris
+    } : null;
+  }
+
   function isReady() {
     return !!(state.ready && state.faceMesh);
   }
@@ -311,6 +405,7 @@
     getHeadPose: getHeadPose,
     getFacesCount: getFacesCount,
     getLastLandmarks: getLastLandmarks,
+    getFaceGeometry: getFaceGeometry,
     isReady: isReady,
     isActive: isActive
   };

@@ -11,6 +11,8 @@
     face_not_visible: 'Face not visible',
     hands_in_lap: 'Hands low / in lap zone',
     phone_risk: 'Possible phone / notes in lap',
+    electronic_device: 'Phone / tablet / extra screen',
+    allowed_item: 'Paper, pencil, or notes',
     tab_blur: 'Left exam tab',
     multiple_faces: 'Multiple faces in frame'
   };

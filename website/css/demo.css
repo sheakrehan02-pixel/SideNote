@@ -480,6 +480,36 @@ a:hover { text-decoration: underline; color: var(--accent); }
   width: 100%;
 }
 
+.gaze-drift-banner {
+  margin: 0 0 14px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(196, 149, 106, 0.45);
+  background: rgba(196, 149, 106, 0.12);
+}
+
+.gaze-drift-banner[data-level="high"] {
+  border-color: rgba(196, 106, 106, 0.5);
+  background: rgba(196, 106, 106, 0.1);
+}
+
+.gaze-drift-banner .btn {
+  width: 100%;
+}
+
+.btn-recenter-quiet {
+  width: 100%;
+  margin-top: 10px;
+  font-size: 0.82rem;
+}
+
+#objectOverlay {
+  position: fixed;
+  z-index: 9992;
+  pointer-events: none;
+  border-radius: 8px;
+}
+
 .status-detail {
   font-size: 0.88rem;
   color: var(--muted);

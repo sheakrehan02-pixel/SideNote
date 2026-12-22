@@ -115,6 +115,37 @@ When the same behavior escalates over time, emit **one** `flag_id` that upgrades
 
 ---
 
+### `electronic_device`
+
+| Field | Value |
+|-------|--------|
+| **Instructor label** | Phone / tablet / extra screen |
+| **Student message (warning)** | A phone, tablet, or extra screen is visible on camera |
+| **Student message (suspicious)** | Phone, iPad, or second screen stays in view |
+| **Severity** | `warning` after brief detection; `suspicious` when sustained. Higher confidence if held in a hand. |
+| **Trigger** | Object detector reports a **phone, tablet/iPad, laptop, or extra monitor** (COCO + size heuristics). **Paper, books, pencils, pens, keyboard, and mouse are excluded** and never map to this flag. |
+| **Signals** | MediaPipe Tasks object detector + desk-region paper/pencil heuristics |
+| **Evidence required** | **Yes** at `warning+`: webcam frame(s) + timestamp + `meta.kind` (`phone` / `tablet` / `laptop` / `monitor`) |
+| **Confidence notes** | Webcam FOV often misses a phone in the lap — keep `phone_risk` (gaze + hands) as the lap proxy. This flag is for devices **in frame**. |
+| **Status** | Implemented (web) |
+
+---
+
+### `allowed_item`
+
+| Field | Value |
+|-------|--------|
+| **Instructor label** | Paper, pencil, or notes |
+| **Student message (info)** | Paper, pencil, or notes visible — treated as exam materials, not a device |
+| **Severity** | `info` only (never warning/suspicious) |
+| **Trigger** | Book / paper sheet / pencil-or-pen shape in the desk region, **and no electronic device** on the same frame. |
+| **Signals** | Object detector `book` class + brightness/shape heuristics |
+| **Evidence required** | No |
+| **Score impact** | **0** |
+| **Status** | Implemented (web) |
+
+---
+
 ### `tab_blur`
 
 | Field | Value |
@@ -149,11 +180,12 @@ Floor score at `0`. Do not treat raw score as a pass/fail grade without an instr
 **Priority when multiple flags fire in one frame** (for UI “current signal”):
 
 1. `phone_risk`
-2. `looking_down` or `gaze_off_screen` (whichever more sustained)
-3. `face_not_visible`
-4. `hands_in_lap`
-5. `multiple_faces`
-6. `tab_blur` (info — never tops a warning/suspicious signal)
+2. `electronic_device`
+3. `looking_down` or `gaze_off_screen` (whichever more sustained)
+4. `face_not_visible`
+5. `hands_in_lap`
+6. `multiple_faces`
+7. `allowed_item` / `tab_blur` (info — never tops a warning/suspicious signal)
 
 ---
 
@@ -200,6 +232,8 @@ Until Day 8, the web client may still send legacy `{ status, messages }`. Map me
 | `face_not_visible` | Frame if >~3s | Frame(s) |
 | `hands_in_lap` | Frame | Frame (rare alone) |
 | `phone_risk` | Frame burst | Frame burst (required) |
+| `electronic_device` | Frame(s) | Frame(s) |
+| `allowed_item` | Log only | n/a (info only) |
 | `multiple_faces` | Frame | Frame |
 
 **Storage cap (Day 5):** max **8** evidence items per session; prefer keeping `phone_risk` and latest `suspicious` over older warnings.

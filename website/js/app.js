@@ -36,6 +36,8 @@
     multiple_faces: 'Multiple faces in frame',
     hands_in_lap: 'Hands low / in lap zone',
     phone_risk: 'Possible phone / notes in lap',
+    electronic_device: 'Phone / tablet / extra screen',
+    allowed_item: 'Paper, pencil, or notes',
     tab_blur: 'Left exam tab'
   };
 
@@ -57,6 +59,10 @@
     els.cameraPauseBanner = $('cameraPauseBanner');
     els.cameraPauseMsg = $('cameraPauseMsg');
     els.btnReconnectCamera = $('btnReconnectCamera');
+    els.gazeDriftBanner = $('gazeDriftBanner');
+    els.gazeDriftMsg = $('gazeDriftMsg');
+    els.btnRecenterGaze = $('btnRecenterGaze');
+    els.btnRecenterGazeAlways = $('btnRecenterGazeAlways');
     els.examTimer = $('examTimer');
     els.integrityScore = $('integrityScore');
     els.reportSummary = $('reportSummary');
@@ -350,6 +356,9 @@
     faceMissStreak = 0;
     setProctorStatus({ status: 'ok', messages: [], color: '#7a9e6a', flags: [] });
     if (typeof SideNoteGaze !== 'undefined') SideNoteGaze.resetSmoothing();
+    if (typeof SideNoteGaze !== 'undefined' && SideNoteGaze.lockPoseBaseline) {
+      SideNoteGaze.lockPoseBaseline();
+    }
     if (typeof console !== 'undefined' && console.log) {
       console.log('[SideNote] Camera restored — scoring resumed');
     }
@@ -404,6 +413,77 @@
         if (els.btnReconnectCamera) {
           els.btnReconnectCamera.disabled = false;
           els.btnReconnectCamera.textContent = 'Reconnect camera';
+        }
+      });
+  }
+
+  var gazeRecenterBusy = false;
+
+  function setGazeDriftUI(level, score) {
+    if (!els.gazeDriftBanner) return;
+    if (cameraPaused || gazeRecenterBusy) {
+      els.gazeDriftBanner.hidden = true;
+      return;
+    }
+    var show = level === 'warn' || level === 'high';
+    els.gazeDriftBanner.hidden = !show;
+    if (!show) return;
+    els.gazeDriftBanner.setAttribute('data-level', level);
+    if (els.gazeDriftMsg) {
+      els.gazeDriftMsg.textContent = level === 'high'
+        ? 'Seat angle shifted a lot — gaze will be unreliable until you recenter.'
+        : 'Your seat or head angle moved. Recenter if the gaze dot feels off.';
+    }
+  }
+
+  function pollGazeDrift() {
+    if (currentStep !== STEPS.indexOf('exam')) return;
+    if (cameraPaused || tabHidden || document.hidden || gazeRecenterBusy) return;
+    if (typeof SideNoteGaze === 'undefined' || !SideNoteGaze.getPoseDrift) return;
+    var drift = SideNoteGaze.getPoseDrift();
+    setGazeDriftUI(drift.level, drift.score);
+  }
+
+  function recenterGaze() {
+    if (gazeRecenterBusy) return Promise.resolve();
+    if (typeof SideNoteGaze === 'undefined' || !SideNoteGaze.runRecenter) {
+      return Promise.resolve();
+    }
+    gazeRecenterBusy = true;
+    if (detector) detector.pause();
+    if (els.gazeDot) els.gazeDot.style.display = 'none';
+    if (els.gazeDriftBanner) els.gazeDriftBanner.hidden = true;
+    if (els.btnRecenterGaze) {
+      els.btnRecenterGaze.disabled = true;
+      els.btnRecenterGaze.textContent = 'Recentering…';
+    }
+    if (els.btnRecenterGazeAlways) {
+      els.btnRecenterGazeAlways.disabled = true;
+      els.btnRecenterGazeAlways.textContent = 'Recentering…';
+    }
+
+    return SideNoteGaze.runRecenter(els.calOverlay, null)
+      .then(function () {
+        SideNoteGaze.resetSmoothing();
+        if (SideNoteGaze.lockPoseBaseline) SideNoteGaze.lockPoseBaseline();
+        if (detector) detector.resume();
+        setGazeDriftUI('ok', 0);
+      })
+      .catch(function (err) {
+        if (detector) detector.resume();
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[SideNote] Gaze recenter failed', err);
+        }
+      })
+      .then(function () {
+        gazeRecenterBusy = false;
+        if (els.btnRecenterGaze) {
+          els.btnRecenterGaze.disabled = false;
+          els.btnRecenterGaze.textContent = 'Recenter gaze';
+        }
+        if (els.btnRecenterGazeAlways) {
+          els.btnRecenterGazeAlways.disabled = false;
+          els.btnRecenterGazeAlways.textContent = 'Recenter gaze';
         }
       });
   }
@@ -530,6 +610,11 @@
     return SideNoteHands.getHands();
   }
 
+  function readObjects() {
+    if (typeof SideNoteObjects === 'undefined' || !SideNoteObjects.isReady()) return null;
+    return SideNoteObjects.getObjects();
+  }
+
   function buildDetectorInput(gazeSample, faceVisible) {
     var visible = !!faceVisible;
     return {
@@ -537,7 +622,8 @@
       faceVisible: visible,
       hands: visible ? readHands() : null,
       headPose: readHeadPose(),
-      facesCount: readFacesCount()
+      facesCount: readFacesCount(),
+      objects: readObjects()
     };
   }
 
@@ -571,9 +657,24 @@
     });
   }
 
+  function startObjectEngine() {
+    if (typeof SideNoteObjects === 'undefined') return Promise.resolve(false);
+    return SideNoteObjects.start().then(function () {
+      if (typeof console !== 'undefined' && console.log) {
+        console.log('[SideNote] Object detector running — phones/tablets vs paper/pencils.');
+      }
+      return true;
+    }).catch(function (err) {
+      if (typeof console !== 'undefined' && console.warn) {
+        console.warn('[SideNote] Object detector unavailable', err);
+      }
+      return false;
+    });
+  }
+
   function startVisionEngines() {
     // Parallel — each engine waits briefly for WebGazer's video element
-    return Promise.all([startFaceEngine(), startHandEngine()]).then(function () {
+    return Promise.all([startFaceEngine(), startHandEngine(), startObjectEngine()]).then(function () {
       return true;
     });
   }
@@ -586,14 +687,19 @@
     if (typeof SideNoteHands !== 'undefined') SideNoteHands.stop();
   }
 
+  function stopObjectEngine() {
+    if (typeof SideNoteObjects !== 'undefined') SideNoteObjects.stop();
+  }
+
   function stopVisionEngines() {
     stopFaceEngine();
     stopHandEngine();
+    stopObjectEngine();
   }
 
   function onGaze(sample) {
     if (!sample || currentStep !== STEPS.indexOf('exam')) return;
-    if (cameraPaused || tabHidden || document.hidden) return;
+    if (cameraPaused || tabHidden || document.hidden || gazeRecenterBusy) return;
     if (typeof SideNoteGaze !== 'undefined' && !SideNoteGaze.isCameraLive()) {
       onCameraAvailability(false);
       return;
@@ -619,7 +725,7 @@
 
   function tickExamMonitor() {
     if (currentStep !== STEPS.indexOf('exam') || !detector) return;
-    if (cameraPaused || tabHidden || document.hidden) return;
+    if (cameraPaused || tabHidden || document.hidden || gazeRecenterBusy) return;
     if (typeof SideNoteGaze !== 'undefined' && !SideNoteGaze.isCameraLive()) {
       onCameraAvailability(false);
       return;
@@ -990,6 +1096,9 @@
           }
           setExamStartEnabled(true);
           out.className = 'validation-result pass';
+          if (typeof SideNoteGaze !== 'undefined' && SideNoteGaze.lockPoseBaseline) {
+            SideNoteGaze.lockPoseBaseline();
+          }
         } else {
           msg += 'Failed accuracy gate — recalibrate, then run the check again.';
           out.className = 'validation-result fail';
@@ -1089,6 +1198,7 @@
     }
 
     SideNoteGaze.resetSmoothing();
+    if (SideNoteGaze.lockPoseBaseline) SideNoteGaze.lockPoseBaseline();
     SideNoteGaze.start(onGaze).then(function () {
       SideNoteGaze.styleWebGazerPreview();
       return startVisionEngines();
@@ -1115,11 +1225,15 @@
 
     if (window._faceCheckInterval) clearInterval(window._faceCheckInterval);
     window._faceCheckInterval = setInterval(tickExamMonitor, 250);
+
+    if (window._gazeDriftInterval) clearInterval(window._gazeDriftInterval);
+    window._gazeDriftInterval = setInterval(pollGazeDrift, 900);
   }
 
   function finishExam() {
     if (window._examTimerInterval) clearInterval(window._examTimerInterval);
     if (window._faceCheckInterval) clearInterval(window._faceCheckInterval);
+    if (window._gazeDriftInterval) clearInterval(window._gazeDriftInterval);
     if (typeof SideNoteGaze !== 'undefined') SideNoteGaze.unwatchCamera();
     stopTabBlurWatch();
     cameraPaused = false;
@@ -1440,6 +1554,16 @@
         reconnectCamera();
       });
     }
+    if (els.btnRecenterGaze) {
+      els.btnRecenterGaze.addEventListener('click', function () {
+        recenterGaze();
+      });
+    }
+    if (els.btnRecenterGazeAlways) {
+      els.btnRecenterGazeAlways.addEventListener('click', function () {
+        recenterGaze();
+      });
+    }
     $('btnDownloadReport').addEventListener('click', downloadReport);
     $('btnRestart').addEventListener('click', function () {
       if (typeof SideNoteGaze !== 'undefined') SideNoteGaze.unwatchCamera();
@@ -1460,6 +1584,11 @@
       }
       validateStudentIdentity(false);
       resetEnvironmentChecklist();
+      if (els.gazeDriftBanner) els.gazeDriftBanner.hidden = true;
+      if (window._gazeDriftInterval) {
+        clearInterval(window._gazeDriftInterval);
+        window._gazeDriftInterval = null;
+      }
       if (typeof SideNoteEvidence !== 'undefined') SideNoteEvidence.reset();
       $('btnAfterCal').disabled = true;
       setExamStartEnabled(false);

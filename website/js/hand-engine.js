@@ -46,6 +46,7 @@
     lastSendMs: 0,
     lastHandsTime: 0,
     lastHands: null,
+    lastLandmarks: null,
     /** Per-slot hysteresis: true while that hand index is considered in-lap */
     inLapSlots: [false, false],
     initPromise: null,
@@ -180,6 +181,7 @@
   function onResults(results) {
     var multi = results && results.multiHandLandmarks ? results.multiHandLandmarks : [];
     state.lastHands = summarizeHands(multi);
+    state.lastLandmarks = multi;
     state.lastHandsTime = Date.now();
   }
 
@@ -315,6 +317,13 @@
     };
   }
 
+  function getLastLandmarks() {
+    if (!state.lastHandsTime || (Date.now() - state.lastHandsTime) > HANDS_STALE_MS) {
+      return [];
+    }
+    return state.lastLandmarks || [];
+  }
+
   function isReady() {
     return !!(state.ready && state.hands);
   }
@@ -325,6 +334,7 @@
     start: start,
     stop: stop,
     getHands: getHands,
+    getLastLandmarks: getLastLandmarks,
     isReady: isReady
   };
 })(window);

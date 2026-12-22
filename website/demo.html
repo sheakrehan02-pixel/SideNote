@@ -127,7 +127,7 @@
     <section class="panel" data-step-panel hidden>
       <h2>Quick calibration</h2>
       <p>For each circle: <strong>look at it</strong>, then <strong>click it</strong> (or press Space). Keep your head still — only your eyes should move to each dot.</p>
-      <p>A camera preview appears bottom-left. Your face must stay visible the whole time.</p>
+      <p>A camera preview appears bottom-left. Stay in this seat angle; if you rotate later, use <strong>Recenter gaze</strong> during the exam.</p>
       <div class="btn-row">
         <button type="button" class="btn btn-primary" id="btnRunCalibration">Start 9-point calibration</button>
       </div>
@@ -197,6 +197,11 @@
             <p class="camera-pause-msg" id="cameraPauseMsg">Scoring is paused until the webcam is back. Allow camera access in the browser, then reconnect.</p>
             <button type="button" class="btn btn-secondary" id="btnReconnectCamera">Reconnect camera</button>
           </div>
+          <div class="gaze-drift-banner" id="gazeDriftBanner" hidden>
+            <p class="camera-pause-title">Seat angle changed</p>
+            <p class="camera-pause-msg" id="gazeDriftMsg">Your eyes moved in the camera — gaze may be off. Recenter from this sitting position.</p>
+            <button type="button" class="btn btn-secondary" id="btnRecenterGaze">Recenter gaze</button>
+          </div>
           <div class="current-signal" id="currentSignal" hidden>
             <p class="current-signal-eyebrow" id="currentSignalSeverity">Integrity signal</p>
             <p class="current-signal-title" id="currentSignalTitle"></p>
@@ -207,8 +212,11 @@
             <input type="checkbox" id="toggleGazeDot" checked>
             Show where I'm looking
           </label>
+          <button type="button" class="btn btn-secondary btn-recenter-quiet" id="btnRecenterGazeAlways">Recenter gaze</button>
           <div class="zone-legend">
             <p><span class="zone-flag phone"></span> <strong>phone_risk</strong> — look down + hands low</p>
+            <p><span class="zone-flag"></span> <strong>electronic_device</strong> — phone, iPad, extra screen</p>
+            <p><span class="zone-info"></span> <strong>allowed_item</strong> — paper / pencil (not a device)</p>
             <p><span class="zone-warn"></span> <strong>looking_down</strong> — desk / lap gaze</p>
             <p><span class="zone-flag"></span> <strong>gaze_off_screen</strong> — side / second screen</p>
             <p><span class="zone-warn"></span> <strong>hands_in_lap</strong> — wrists below chin</p>
@@ -296,10 +304,28 @@
     onerror="window._handsSource = 'none'"
   ></script>
 
+  <!-- MediaPipe Tasks Vision — object detector (phones / tablets / books). -->
+  <script>
+    window.SIDE_NOTE_TASKS_VISION_WASM =
+      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+    window._objectDetectorSource = 'pending';
+  </script>
+  <script type="module">
+    try {
+      const mod = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+      window.ObjectDetector = mod.ObjectDetector;
+      window.FilesetResolver = mod.FilesetResolver;
+      window._objectDetectorSource = 'cdn';
+    } catch (err) {
+      window._objectDetectorSource = 'none';
+    }
+  </script>
+
   <script src="js/api-client.js"></script>
   <script src="js/gaze-engine.js"></script>
   <script src="js/face-engine.js"></script>
   <script src="js/hand-engine.js"></script>
+  <script src="js/object-engine.js"></script>
   <script src="js/evidence-capture.js"></script>
   <script src="js/cheating-detector.js"></script>
   <script src="js/app.js"></script>

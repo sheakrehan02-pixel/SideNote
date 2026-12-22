@@ -23,11 +23,13 @@ WEIGHT_WARNING = 2
 # Higher = preferred when choosing which signal drives the event penalty.
 FLAG_PRIORITY: dict[str, int] = {
     "phone_risk": 100,
+    "electronic_device": 95,
     "looking_down": 50,
     "gaze_off_screen": 50,
     "face_not_visible": 40,
     "hands_in_lap": 30,
     "multiple_faces": 20,
+    "allowed_item": 8,
 }
 
 _SEVERITY_RANK = {"ok": 0, "info": 1, "warning": 2, "suspicious": 3}
@@ -35,6 +37,11 @@ _SEVERITY_RANK = {"ok": 0, "info": 1, "warning": 2, "suspicious": 3}
 # Legacy message → flag_id (docs/FLAG_TAXONOMY.md / EVAL_PROTOCOL.md)
 _MESSAGE_FLAG_HINTS: tuple[tuple[str, str], ...] = (
     ("possible phone", "phone_risk"),
+    ("extra device", "electronic_device"),
+    ("tablet", "electronic_device"),
+    ("ipad", "electronic_device"),
+    ("exam materials", "allowed_item"),
+    ("paper, pencil", "allowed_item"),
     ("hands in lap", "hands_in_lap"),
     ("hands appear below", "hands_in_lap"),
     ("looking down", "looking_down"),
