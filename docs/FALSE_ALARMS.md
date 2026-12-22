@@ -26,6 +26,8 @@
 - Eyes alone never raise a warning. The head has to turn too, compared with that student's own resting position.
 - The same signal within 10 seconds is one incident.
 
+The desktop app (`attention_rules.py`) follows the same limits, using head direction alone. The simulation above covers the web version only.
+
 ## What this does not show
 
 - The keyboard looks in the simulation are at most 4 seconds, and the time limits were lengthened after an earlier version failed this same test. A student who looks down for longer to think, or to work on paper, will be flagged.

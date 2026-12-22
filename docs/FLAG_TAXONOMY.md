@@ -228,7 +228,7 @@ Failed calibration → block exam start (Day 6). If an exam somehow submits anyw
 |------|-----------------|
 | This taxonomy | `docs/FLAG_TAXONOMY.md` |
 | Web rules today | `website/js/cheating-detector.js` |
-| Desktop rules today | `main.py` |
+| Desktop rules today | `attention_rules.py` |
 | Eval labels | `docs/EVAL_PROTOCOL.md` + `data/eval/` *(Day 1 next)* |
 
 When code and this doc disagree, **update the doc in the same change** or fix the code — do not leave drift.

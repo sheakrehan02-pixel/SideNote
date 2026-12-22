@@ -33,7 +33,7 @@ pip install -r requirements-desktop.txt
 python main.py
 ```
 
-Press `q` to quit. The desktop app still counts frames and has not had the fixes above.
+Press `r` after moving your chair or camera, and `q` to quit. It uses the same time limits as the web demo, but it reads head direction only, because it does not know where your screen is. The rules are tested. The camera part has only been run on a still photo so far.
 
 ## Test
 
