@@ -156,20 +156,21 @@ def process(frame, eye_tracker, hand_detector, rules, now):
         ),
         now,
     )
-    draw_panel(frame, result)
-    return frame, result
+    return draw_panel(frame, result), result
 
 
 def draw_panel(frame, result):
+    """Returns the picture with the status written underneath, so it never hides the face."""
     h, w = frame.shape[:2]
     font = cv2.FONT_HERSHEY_SIMPLEX
-    cv2.rectangle(frame, (0, 0), (w, 120), (40, 40, 50), -1)
-    cv2.putText(frame, LABELS[result.status], (12, 32), font, 0.8, COLORS[result.status], 2, cv2.LINE_AA)
-    for i, line in enumerate((result.messages + result.notes)[:3]):
-        cv2.putText(frame, line, (12, 60 + i * 22), font, 0.5, (220, 220, 220), 1, cv2.LINE_AA)
     lap_y = int(LAP_ZONE_Y * h)
-    cv2.line(frame, (0, lap_y), (w, lap_y), (80, 80, 80), 1)
-    cv2.putText(frame, "hands low below here", (w - 170, lap_y - 6), font, 0.4, (100, 100, 100), 1, cv2.LINE_AA)
+    cv2.line(frame, (0, lap_y), (w, lap_y), (200, 200, 200), 1)
+    cv2.putText(frame, "hands below here count as low", (8, lap_y - 6), font, 0.4, (200, 200, 200), 1, cv2.LINE_AA)
+    panel = np.full((110, w, 3), (50, 40, 40), dtype=np.uint8)
+    cv2.putText(panel, LABELS[result.status], (12, 32), font, 0.8, COLORS[result.status], 2, cv2.LINE_AA)
+    for i, line in enumerate((result.messages + result.notes)[:3]):
+        cv2.putText(panel, line, (12, 58 + i * 20), font, 0.5, (220, 220, 220), 1, cv2.LINE_AA)
+    return np.vstack([frame, panel])
 
 
 if __name__ == "__main__":
